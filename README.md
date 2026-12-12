@@ -38,3 +38,28 @@ scripts/collect.sh /home/poult/Jasper的文档/paper4/paper4-q1-runs/smoke-001
 - 碰撞检查用旧人速扫掠，而更新用新ORCA动作；终止候选仍自举；训练丢弃超时局。均原样保留并单列诊断，不能当新算法贡献。
 
 当前CPU固定栈不支持CUDA；要求CUDA时明确报错，不默默转CPU。四机微负载筛查及跨机10步核验见PROVENANCE.md；该筛查不是完整训练或跨机闭环等价证据。大包、权重不进git；远端原资产不删除。
+
+## 动作交换原型（收益未验证）
+
+仅改变训练replay生成与标签。`p4/prototypes/action_exchange/run.sh`复用母体train/eval入口，测试时仍为原SARL一步决策。exchange、visited、random_fork三臂配置已保存，用来区分交换分布与单步max标签/普通分叉的作用；强对照不取代公开母体比较。边界、失败结果和成本见docs/prototype-options.md末节。
+
+以下数值检查已实际执行：12项测试通过，独立真实5人环境8505个候选动作对账。audit输出必须是新文件，002已存在，重跑时换新编号。
+
+```bash
+cd /home/abc/workspace/paper4-q1
+export P4_ENV=/home/abc/workspace/paper4-q1/.artifacts/envs/p4_cpu
+source scripts/common.sh
+"$P4_ENV/bin/python" -m unittest discover -s tests -p test_action_exchange.py -v
+"$P4_ENV/bin/python" -m p4.prototypes.action_exchange.smoke --output /home/abc/workspace/paper4-q1/.artifacts/action-exchange-numerical-smoke-002.json
+```
+
+以下入口已在笔记本immutable版本实际跑完；001目录已存在，复现时使用新run编号。训练与评测exit0，但2局RL超时未进入replay，六场景共12局全超时，不能声称方法有效。新增replay到原Trainer的完整路径另由固定5人碰撞fixture测试覆盖。
+
+```bash
+cd /home/jasper/temp/paper4/versions/1bf88be558c0255a1d533b6641ed4937bbdf0d71
+export P4_ENV=/home/jasper/temp/paper4/envs/p4_cpu
+bash p4/prototypes/action_exchange/run.sh train --config configs/action-exchange-smoke.yaml --seed 42 --run-dir /home/jasper/temp/paper4/paper4-q1-runs/action-exchange-smoke-001/train --machine laptop
+bash p4/prototypes/action_exchange/run.sh eval --config configs/action-exchange-smoke.yaml --seed 42 --run-dir /home/jasper/temp/paper4/paper4-q1-runs/action-exchange-smoke-001/eval --model-dir /home/jasper/temp/paper4/paper4-q1-runs/action-exchange-smoke-001/train/model --machine laptop
+```
+
+未启动动作交换长训或完整6×500评测；数值审计、fixture与小smoke均不替代配对科研证据。
