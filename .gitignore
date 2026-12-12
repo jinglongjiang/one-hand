@@ -1,0 +1,11 @@
+__pycache__/
+*.py[cod]
+.pytest_cache/
+.venv/
+p4_env/
+*.egg-info/
+build/
+dist/
+results/registry.csv
+results/registry.lock
+.artifacts/
