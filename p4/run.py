@@ -12,7 +12,6 @@ from pathlib import Path
 import random
 import subprocess
 import sys
-import time
 import traceback
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -145,8 +144,9 @@ def evaluate(config, args, output):
     policy_config = configparser.RawConfigParser()
     policy_config.read(str(model_dir / 'policy.config'))
     assert policy_config.getboolean('action_space', 'query_env') == config['query_env']
-    outcomes = []
-    for scene in config['evaluation']['scenes']:
+    from p4.evaluation import run_scenes
+
+    def make_episode(scene):
         env_config = configparser.RawConfigParser()
         env_config.read(str(model_dir / 'env.config'))
         for key, value in [('test_sim', scene['rule']), ('human_num', scene['humans']),
@@ -165,9 +165,7 @@ def evaluate(config, args, output):
         env.set_robot(robot)
         policy.set_env(env)
         trace = Trace(env, output / 'cases.jsonl')
-        counts = {'ReachGoal': 0, 'Collision': 0, 'Timeout': 0}
-        scene_start = time.monotonic()
-        for case in range(config['evaluation']['episodes']):
+        def episode(case):
             observation = env.reset('test', case)
             trace.begin(case, scene['name'])
             done = False
@@ -175,13 +173,14 @@ def evaluate(config, args, output):
                 action = robot.act(observation)
                 observation, reward, done, info = env.step(action)
                 trace.step(action, reward, done, info)
-            summary = trace.finish()
-            counts[summary['outcome']] += 1
-        assert sum(counts.values()) == config['evaluation']['episodes']
-        row = dict(scene=scene['name'], counts=counts, elapsed_seconds=time.monotonic() - scene_start)
-        outcomes.append(row)
-        dump(output / 'metrics.json', outcomes)
-        print(json.dumps(row), flush=True)
+            return trace.finish()
+        return episode
+
+    def save_scene(rows):
+        dump(output / 'metrics.json', rows)
+        print(json.dumps(rows[-1]), flush=True)
+
+    outcomes = run_scenes(config, make_episode, save_scene)
     return {'scenes': outcomes, 'checkpoint': str(checkpoint),
             'checkpoint_sha256': checkpoint_hash, 'training_git_hash': training_manifest['git_hash']}
 
