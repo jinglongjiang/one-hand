@@ -3,10 +3,12 @@ import random
 import tempfile
 import unittest
 from pathlib import Path
+from unittest.mock import patch
 
 import numpy as np
 import torch
 from crowd_nav.utils.memory import ReplayMemory
+from crowd_nav.utils.trainer import Trainer
 from crowd_sim.envs.utils.action import ActionXY
 
 from p4.prototypes.action_exchange.learning import ExchangeExplorer
@@ -137,6 +139,46 @@ class ActionExchangeTests(unittest.TestCase):
                 self.assertEqual(stats['added_samples'], 6)
                 self.assertEqual(stats['target_state_evaluations'], 6 * 81)
                 self.assertEqual(stats['base_samples'], 3)
+
+    def test_native_collision_episode_exercises_capture_replay_and_optimizer(self):
+        import json
+        env = make_env()
+        policy = env.robot.policy
+        original_reset, original_step = env.reset, env.step
+
+        def reset_fixture(phase):
+            original_reset(phase)
+            env.robot.set(0, 0, 4, 4, 0, 0, 0)
+            for i, human in enumerate(env.humans):
+                x, y = (1.2, 0) if i == 0 else (5 + 2 * i, 5)
+                human.set(x, y, x, y, 0, 0, 0)
+            return [h.get_observable_state() for h in env.humans]
+
+        def forward_action(joint):
+            policy.last_state = policy.transform(joint)
+            return ActionXY(1, 0)
+
+        with tempfile.TemporaryDirectory() as directory:
+            memory = ReplayMemory(100)
+            audit = Path(directory) / 'audit.jsonl'
+            explorer = ExchangeExplorer(env, env.robot, torch.device('cpu'), memory, policy.gamma,
+                target_policy=policy, arm='exchange', replay_seed=42, audit_path=audit)
+            explorer.update_target_model(policy.model)
+            with patch.object(env, 'reset', side_effect=reset_fixture), patch.object(policy, 'predict',
+                                                                                   side_effect=forward_action):
+                explorer.run_k_episodes(1, 'train', update_memory=True)
+            stats = json.loads(audit.read_text())
+            self.assertEqual(len(env.states), 3)
+            self.assertEqual(env.step, original_step)
+            self.assertEqual(stats['added_samples'], 6)
+            self.assertEqual(stats['target_state_evaluations'], 486)
+            self.assertEqual(memory[2][1].item(), -.25)
+            before = [p.detach().clone() for p in policy.model.parameters()]
+            trainer = Trainer(policy.model, memory, torch.device('cpu'), batch_size=8)
+            trainer.set_learning_rate(.001)
+            loss = trainer.optimize_batch(1)
+            self.assertTrue(np.isfinite(loss))
+            self.assertTrue(any(not torch.equal(a, b) for a, b in zip(before, policy.model.parameters())))
 
 
 if __name__ == '__main__':
