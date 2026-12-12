@@ -4,7 +4,7 @@
 
 ## 环境与首个 smoke
 
-依赖只在学校机下载。需要 Linux x86-64、Python3.10（含ensurepip）、g++、git；现有 Python 仅作为新 venv 的解释器基底，不继承其 site-packages。学校源码由本机 `scripts/sync_to.sh school` 按已提交版本同步到固定目录。以下在学校源码目录执行，包与临时文件留在 paper4 内。
+依赖只在学校机下载。需要 Linux x86-64、Python3.10（含ensurepip）、g++、git；现有 Python 仅作为新 venv 的解释器基底，不继承其 site-packages。学校源码由本机 `scripts/sync_to.sh school` 按已提交版本同步到新的 `versions/<commit>`，不更新已运行的 `code`。下面是首次构建实际执行过的路径记录；母体运行期间，禁止在这些原目录再次构建或运行同名smoke。新方法须从sync脚本返回的干净版本目录执行，包与临时文件留在paper4内。
 
 ```bash
 cd /home/poult/Jasper的文档/paper4/code
@@ -37,4 +37,4 @@ scripts/collect.sh /home/poult/Jasper的文档/paper4/paper4-q1-runs/smoke-001
 - time_limit=25，而原环境先在`t>=24`判超时再走终步，记录24.25；不静默改成25秒终点。
 - 碰撞检查用旧人速扫掠，而更新用新ORCA动作；终止候选仍自举；训练丢弃超时局。均原样保留并单列诊断，不能当新算法贡献。
 
-当前CPU固定栈不支持CUDA；要求CUDA时明确报错，不默默转CPU。未验证GPU/跨机数值一致，不宣称CPU优于GPU。大包、权重不进git；远端原资产不删除。
+当前CPU固定栈不支持CUDA；要求CUDA时明确报错，不默默转CPU。四机微负载筛查及跨机10步核验见PROVENANCE.md；该筛查不是完整训练或跨机闭环等价证据。大包、权重不进git；远端原资产不删除。

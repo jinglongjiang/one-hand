@@ -201,3 +201,70 @@ P2不是被一个标题相似的论文直接判成逐式重复，而是其现有
 **当前欠缺的不是一个名字，而是四件具体事：**(a) 母体中排除终止错误后的系统性排序故障；(b) 标准等预算回归不能修复的证据；(c) 关于选择哪些候选/如何生成可靠排序标签的精确新规则，而不只是“取top2”；(d) 相对于已有分类式策略迭代、ranking critic目标的算法性质或受控闭环优势。额外 rollout 预算必须计入，不能把更多交互数据带来的改善归功于损失。
 
 命题“P2当前文字已定义一个足以区别前人的新算法”：**REFUTED**。主决策 **HOLD** P2 的机制诊断；等待母体训练分布失败中的真实排序/延续回报证据，获取成本是既定失败分析中的少量开发状态分叉评估，尚未运行。**不是批准P2原型训练，也不是要求为这个弱提法无限查新。**
+
+## 10. 第8节授权更新后的两个可实现原型（2026-12-12）
+
+本节依据任务书新增第8节：不等母体训完，允许并行实现和做 smoke。前面“先等完整母体再实现”的工作顺序被本节覆盖；P1/VIV 的贡献重合结论不变。下面给的是可以被实验否证的具体学习改动，不是已经证明的一区贡献。没有把源代码疑点当作已经出现且频繁的失败。
+
+### 10.1 集合首达事件 critic：由 C 实现
+
+**具体假设。** SARL 把整个人群压成一个归一化 attention 汇总后，拟合一个标量回报。这个标量没有显式区分“到达概率降低”“撞到不同人”“长期不适成本”。5人训练向20人迁移时，多个人共同构成的失败质量是否被错误压缩，尚待母体与原型验证；不能仅凭 attention 归一化公式说它必然失败。
+
+**只改一个学习表示/目标。** 保留公开 SARL 的 pair encoder、全人 attention、动作集合和测试时一步选动作。学习一个随人数变化的折扣首达事件分布
+
+`p(s) = [g(s), c_1(s), ..., c_N(s), z(s)]`，`sum(p)=1`，每项非负。
+
+其中 g 是折扣后的首次到达质量，c_i 是首次碰撞归于行人 i 的折扣质量，z 接收折扣损失/未吸收的剩余质量；另学不适回报 d≤0。标量输出仍为
+
+`V(s) = g(s) + collision_penalty * sum_i c_i(s) + d(s)`。
+
+本母体 collision_penalty=-0.25，但实现应读配置，而非假定所有母体相同。折扣使用原 `gamma_bar = gamma ** (dt * v_pref)`。
+
+- 非终止：`p_target = gamma_bar*p_target_net(s_next) + (1-gamma_bar)*e_z`；`d_target = r_discomfort + gamma_bar*d_target_net(s_next)`。
+- 到达终止：p_target=e_goal，d_target=0。
+- 碰撞终止：p_target 的质量分到该步按**原环境扫掠口径**实际碰到的行人，d_target=0。多接触者均分，避免数组里的第一个编号成为伪标签；标量总回报仍等于原碰撞惩罚。
+- 超时整局仍按母体规则丢弃，不借机加 tb；IL 使用同轨迹的上述分量 MC 回报。所有分量跟随同一个行为策略，不能让各头各自取 max 后再相加。
+- 网络用共享逐人 cause scorer，goal/null 全局 logits，与逐人 logits 共同归一；人数变化不增加独立参数。分布交叉熵加 d 回归是此原型的新学习目标，不能同时暗改奖励、终止或测试动作过滤。
+
+**三个直接近邻及实际差分。**
+
+1. **HRA，NeurIPS2017，VERIFIED 论文与官方核心代码。**[论文](https://proceedings.neurips.cc/paper_files/paper/2017/file/1264a061d82a2edae1574b07249800d6-Paper.pdf)。Maluuba/hra commit `f052da08c45f524fb44a61b1b389648d10b4281d`，[`dqn/ai.py:42–43`](https://github.com/Maluuba/hra/blob/f052da08c45f524fb44a61b1b389648d10b4281d/dqn/ai.py#L42) 为每个固定 reward 维度建独立网络；58–62对每头分别 max/mean 自举；76–88分别训练；110–114相加择动作。HRA已经做“拆奖励分别学价值”。本原型不能声称首次分解；拟推进的是**同一策略下、人数可变的首撞原因集合测度及其折扣质量守恒**，不是固定多头各自最优Q之和。
+2. **Successor Features，NeurIPS2017，VERIFIED 论文；原版官方代码本轮 UNVERIFIED。**[正式论文](https://proceedings.neurips.cc/paper_files/paper/2017/file/350db081a661525235354dd3e19b8c05-Paper.pdf)。回报可由未来特征期望与奖励权重点积重构是已有基础。当前目标在数学上属于这个大框架，不能把线性重构等式当成新理论；待验证差分是固定 reward feature 向可变实体事件空间扩展、概率质量约束和人数迁移效果。
+3. **DeepHit，AAAI2018，VERIFIED 论文与作者代码。**[正式论文](https://ojs.aaai.org/index.php/AAAI/article/download/11842/11701)。chl8856/DeepHit commit `ecd4e5743e018fa43779ed4a0a0697c8d5ebfe5a`，[`class_DeepHit.py:94–103`](https://github.com/chl8856/DeepHit/blob/ecd4e5743e018fa43779ed4a0a0697c8d5ebfe5a/class_DeepHit.py#L94) 为固定事件数建 cause-specific 子网，输出固定 K×时间 bins softmax；116/131起为生存似然及排序损失，没有策略 Bellman 递推。首次风险/竞争风险建模不是我们的新概念；原型将事件字母表绑定到可置换的人群集合，并在同一策略下递推，未使用 DeepHit 的跨样本排序目标。
+
+**最小否证与强对照。** 先验证逐人重排后 cause 同步重排、标量不变；任意一条已终止轨迹分量重构等于原 MC 回报；分量 TD 重构等于原标量 TD；多接触标签不随数组顺序改变。随后比较固定 goal/collision/discomfort 三头以及同参数量标量网络：若可变逐人事件监督没有额外作用，不能把一般多任务/分类损失收益称为集合方法贡献。最终仍要求完整六场景、三种子稳定胜过公开母体，报告碰撞、超时、效率及计算成本。
+
+**裁决。**“此方案已经证明了人数迁移根因及收益”：**INCONCLUSIVE**；“有可实现且区别于直接HRA/DeepHit搬用的精确对象”：**SUPPORTED（设计层面）**。主决策 **GO** 实现/数值 smoke；一区新颖性与效果尚未成立。
+
+### 10.2 同时间汇合的动作交换 replay：由 D 做数值原型
+
+**具体假设。** 公开 SARL 只训练实际访问状态，而每次决策访问81个动作后的状态。交换局部动作顺序，可产生原轨迹未覆盖的相邻决策状态，并在同一时间重新汇合；它是否比同预算随机分叉更有用，尚未证明。训练仍仅使用5人圆形环境。
+
+**几何构造。** 在 invisible、holonomic 条件下，保留整组人状态时间片 `H_t,...,H_{t+3}`，比较机器人动作 `(a,b,c)` 与 `(b,a,c)`。a、b必须在读取后两步未来人流之前选择；初版从原81动作网格用独立随机数取样，c固定停止。未提前终止时，两分支第3步的位置、自速、朝向、人状态和时间一致。共同末动作 c 是必要条件：只交换 a、b 后位置相同而自速不同，不能宣称完整状态已汇合。这里没有删除/置零价值输入，不是VIV。
+
+**本轮撤回的初始 target。** 初案 `max_sigma[sum_j gamma_bar^j r_sigma,j + gamma_bar^3 V(s_merge)]` 若先看完整未来人流再选分支，会把 `E[max R]` 当成 `max E[R]`。ORCA给定私有目标虽确定，SARL输入没有这些目标；因此这不是“没有学模型就没有偏差”。本轮负责人指出该问题后，A明确撤回将此 target 直接用于正式学习的提议，保留记录。
+
+**冻结合法的最小版本。** 交换仅用于生成反事实状态，不用全段未来回报的事后 max 作为标签。每个仍未终止的生成状态 z，使用与母体 query_env=true 相同的一步信息，在线重算
+
+`y(z)=max_u [ r(z,u,H_next) + gamma_bar*(1-done_u)*V_target(z_next(u)) ]`。
+
+奖励、done必须复制原环境语义：旧人速扫掠、超时优先级、目标半径均不换成“更合理”的版本。每个查询只读取其下一时间片；不能用 H_{t+2} 给 t 时刻选择采样动作。早碰/早达分支保留真实终止转移，不能整对丢弃或只留下安全分支；只有未提前终止的分支才能参与同终态核验。测试仍运行原一步 SARL，不部署交换规划器。训练状态一阶完整动作 backup 本身是已知模型式价值迭代；此原型的候选贡献仅在**保持时间与人群联合转移、可验证汇合的 replay 分布构造**，不是新 Bellman 定理。
+
+**最近工作与源码核验。**
+
+1. **CoDA，NeurIPS2020，VERIFIED。**[正式页](https://papers.nips.cc/paper/2020/hash/294e09f267683c7ddc6cc5134a7e68a8-Abstract.html)。spitis/mrl commit `97b3b638d338473ee5e2c12ed5b6a58a0ae9e095`，[`coda_generic.py:110–140`](https://github.com/spitis/mrl/blob/97b3b638d338473ee5e2c12ed5b6a58a0ae9e095/experiments/coda/coda_generic.py#L110) 在不同转移之间交换共同独立连通分量。它已覆盖因果合法数据增强的大框架。本原型不拆开相互影响的行人、不交换跨局人状态，而生成同一联合人流下保持时间/终态的机器人路径对；这些具体限制是否带来收益必须对照，不能仅靠术语区别。
+2. **CAIAC，ICML2024，VERIFIED 作者论文入口与核心代码。**[作者代码/论文入口](https://github.com/martius-lab/caiac)。commit `2c2a12f79f9e88fa1d46aa48112ef464408f83ac`，[`replay_buffer.py:387–428`](https://github.com/martius-lab/caiac/blob/2c2a12f79f9e88fa1d46aa48112ef464408f83ac/causal_slr/rl_training/replay_buffer.py#L387) 交换不受控制的对象，并结合当前/未来mask恢复会受影响的项；40–63合并普通、counterfactual与Dyna数据。本原型不学习因果mask，也不能声称首次利用动作独立因素；其候选差分是解析机器人运动的同时间路径交换，而不是对象替换。
+3. **DiffStitch，ICML2024，VERIFIED。**[正式页](https://proceedings.mlr.press/v235/li24bf.html)。guangheli12/DiffStitch commit `084c222baf3c2e461790abe82b73ebd786cde75a`，[`scripts/buffer_utils.py:60–80`](https://github.com/guangheli12/DiffStitch/blob/084c222baf3c2e461790abe82b73ebd786cde75a/scripts/buffer_utils.py#L60) 用 diffusion 生成状态并按相似性选择连接，185–215用学到的动力学偏差过滤。原型只利用解析相等终态，不生成跨轨迹状态桥或训练动力学模型。
+4. **LIFT，ICML2026，VERIFIED 正式发表与核心代码。**[正式页](https://proceedings.mlr.press/v306/schmahling26a.html)。HS-Kempten/lift commit `e78b5963810a46a059e7f66b2524f6b72803dab1`，[`lift/policy_augmentations.py:42–53`](https://github.com/HS-Kempten/lift/blob/e78b5963810a46a059e7f66b2524f6b72803dab1/lift/policy_augmentations.py#L42) 累加后续动作寻找shortcut；117–128把多个动作之和压成一个 `interval=1` 转移。这种时间压缩不能原样用于动态人流。原型明确保留每个时间片和每次扫掠，而非把若干步压成一步。LIFT已经研究“利用几何结构改进轨迹数据”，不得泛称首次。
+
+另核到 [Hindsight Learning for Exo-MDPs（ICML2023）](https://proceedings.mlr.press/v202/sinclair23a.html)：复用外源轨迹推演反事实已有先例，且该文讨论 hindsight optimism。本轮未核其完整官方源码，标 UNVERIFIED（代码）。[Relative Value Learning（2026预印本）](https://arxiv.org/html/2607.21120v1) 已给出成对Bellman算子，因此本原型不转向“纯相对价值损失”换名。
+
+**最便宜的否证。** (a) 真实5人短片段中两分支终态无法按上述条件一致，则几何/环境实现失败；(b) 反事实每步与独立真实环境重放的reward/done不同，则不能开训；(c) 2种隐藏未来、2个候选的玩具例必须显示旧事后max的乐观偏差，并证明新版没有使用跨步未来选择root动作；(d) 早碰/早达不得被静默筛掉；(e) 报告交换产生的新状态数、非零奖励差异及有效样本比例，不以“造出了数据”当有效导航证据。
+
+**必须区分的简单解释。** 首先冻结“只对原来实际访问的状态使用完全相同的一步max backup”对照：新目标比母体的实际行为TD更强，单凭赢母体不能归因于交换。再比较同预算随机/普通分叉的Dyna、普通3步TD、只在线刷新旧缓存targets、同预算更多更新/样本。所有臂使用相同target网络刷新、terminal mask、更新次数和人流信息；额外解析转移/网络查询也记账。若真实状态max backup、随机分叉或target刷新即可复现全部收益，动作交换不构成独立贡献；若所有交换仅产生相同奖励/无新增覆盖，当前方案应停投。注意把宏回报target换为合法单步backup后，方法新颖性比初始叙述更窄，不能沿用原先宏算子的理论卖点。
+
+**裁决。**“已得到新方法收益”：**INCONCLUSIVE**；“初始事后max target无偏”：**REFUTED**。主决策 **GO** 合法版本的数值原型和同路径 smoke；是否值得全训由有效样本、正确性及后续配对收益决定，不用缺失的母体频率伪装为已验证动机。
+
+### 10.3 本轮边界
+
+只追加本文、阅读公开论文/小型源码及本地只读代码；未训练、未修改学校正在跑的母体目录、未修改旧项目、未提交。GitHub API额度用尽后改用固定commit raw文本/git ls-remote，没有下载仓库/权重。两个方向都没有全球穷尽查新或已通过一区投稿价值的保证；给C/D的是具体可失败的实验对象，后续必须以公开母体逐种子闭环结果裁决。

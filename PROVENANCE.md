@@ -23,3 +23,23 @@ CPU运行包从学校已验证的 paper4/jasper_p4/lib/python3.10/site-packages 
 | /home/abc/miniconda3/envs/mamba/lib/libgcc_s.so.1 | 96e13f01c970466cbec849f57d171df9 | .artifacts/envs/p4_cpu/lib/libgcc_s.so.1 |
 
 这些是GNU GCC标准运行库（GPL及Runtime Library Exception），不含旧研究源码。跨机包版本一致不等于轨迹等价；须另核固定微轨迹，并为方法比较安排同机器、同软件的配对对照。
+
+
+### 四机执行证据与限制（2026-12-12 第二阶段）
+
+| 机器 | 已验证环境 | Python / torch | 实际5人SARL步/s | 串行评分/s | 批81评分/s | 训练批100/s |
+|---|---|---|---:|---:|---:|---:|
+| school | /home/poult/Jasper的文档/paper4/jasper_p4（只读） | 3.10.22 / 2.2.2+cpu | 10.24 | 10822 | 5578 | 1045 |
+| local | /home/abc/workspace/paper4-q1/.artifacts/envs/p4_cpu | 3.10.20 / 2.2.2+cpu | 11.77 | 11456 | 6177 | 1287 |
+| laptop | /home/jasper/temp/paper4/envs/p4_cpu | 3.10.13 / 2.2.2+cpu | 17.28 | 20177 | 9053 | 1801 |
+| 4090 | /home/abc/temp/paper4/envs/p4_cpu（传输不完整，不可用） | 未通过固定栈验证 | 未测 | 未测 | 未测 | 未测 |
+
+`p4.benchmark --devices cpu --repetitions 300 --rollout-steps 10`：10次预热、300次计时，真实SARL仅固定随机权重的10步；三机均一线程。school当时另有3个单线程母体训练，故不是严格同负载机器排名，不据此声称完整训练加速。三条轨迹离散动作索引均为50×5、45×5，reward/done一致；school与local记录SHA相同，laptop浮点坐标/速度最大差1.11e-16，不能称逐位相同或全评测等价。原始JSON在新库.artifacts/benchmarks/cpu-{school,local,laptop}.json。
+
+4090额外只读使用其原有torch2.9.1+cu128解释器做相同纯张量筛查（非正式复现、非2.2.2比较）：CPU/GPU串行9857/4036，批81为5005/3775，训练批100为980/393次/s；GPU在这三项均慢。因此没有再下载多GB的CUDA包。结果在.artifacts/benchmarks/coarse-4090.json。本机原有crowdnav解释器的CUDA筛查明确失败（CPU-only），未冒充GPU证据。
+
+4090隔离环境的传输失败现场保留，未使用其部分文件跑模型：原tar流exit255（仅624KiB），单文件torch/version.py成功，再次完整流exit255；rsync报Broken pipe(32)/exit255。隔离连接的10MiB rsync探针exit20（signal），fresh SSH true则exit0。scp -O因本机旧客户端不支持该选项exit1；普通scp隔离连接的10MiB探针超过180秒未完成，按有界诊断终止该探针PID/start_ticks（记录在.artifacts/transport-probe-stop.json），未动共享ControlMaster、其他进程或旧资产。真实传输根因仍未验证，不能断言磁盘不足或网络故障；4090分支为FIX，local/laptop已验证分支可继续。未自动重试完整复制。
+
+学校原母体日志提供的成本（只读现成数据，无新测）：三种子3000局IL采样93–96秒、50epochs291–292秒，总384–388秒；首次100局VAL378–446秒；RL前200局约4.02–4.39秒/局，已含100次梯度更新。只代表训练早期，不是全流程ETA，正式六场景评测另计。
+
+本机兼容库SHA256：libstdc++.so.6=9ac7e2ec283e4a4a9a1ffdf0a17d688ca90e7f9d020cb8f372af7fa5194618f0；libgcc_s.so.1=bbc0c0723c4ae25324adced7fa6ae6804ddf028fb72c5895312fc3cdba901b2d。
