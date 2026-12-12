@@ -28,12 +28,18 @@ def write_curve(log_path, output):
 
 def count(root):
     total = 0
-    for path in Path(root).rglob('model/output.log'):
-        manifest_path = path.parent.parent / 'manifest.json'
-        if not manifest_path.exists():
-            continue
+    for manifest_path in Path(root).rglob('manifest.json'):
         manifest = json.loads(manifest_path.read_text())
+        if manifest.get('mode') == 'eval':
+            cases = manifest_path.parent / 'cases.jsonl'
+            if cases.exists():
+                with cases.open() as stream:
+                    total += sum(1 for line in stream if line.endswith('\n'))
+            continue
         if manifest.get('mode') != 'train':
+            continue
+        path = manifest_path.parent / 'model/output.log'
+        if not path.exists():
             continue
         text = path.read_text()
         if 'Finish imitation learning. Weights saved.' in text:

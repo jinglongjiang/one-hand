@@ -27,6 +27,13 @@ class ProgressTests(unittest.TestCase):
             self.assertEqual(rows[0]['success_rate'], 0.8)
             self.assertIsNone(metric_rows(LOG)[0]['episode'])
             self.assertEqual(metric_rows(LOG)[2]['reward'], -0.02)
+            (root / 's42-eval').mkdir()
+            (root / 's42-eval/manifest.json').write_text(json.dumps({'mode': 'eval'}))
+            (root / 's42-eval/cases.jsonl').write_text('{"case_id":0}\n{"case_id":1}\n')
+            self.assertEqual(count(root), 3009)
+            with (root / 's42-eval/cases.jsonl').open('a') as stream:
+                stream.write('{"case_id":2}\n')
+            self.assertEqual(count(root), 3010)
 
 
 if __name__ == '__main__':

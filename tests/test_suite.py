@@ -4,9 +4,11 @@ import tempfile
 import threading
 import unittest
 import sys
+import shlex
+import subprocess
 from unittest.mock import patch
 
-from p4.suite import SCENES, Suite, execute_phase, load_plan, phase_command, phase_path, validate_completion
+from p4.suite import ROOT, SCENES, Suite, execute_phase, load_plan, phase_command, phase_path, validate_completion
 
 
 HASH = "a" * 40
@@ -37,6 +39,48 @@ def completion(assignment, mode):
 
 
 class SuiteTests(unittest.TestCase):
+    def test_real_detached_wrapper_exit_and_launcher_identity(self):
+        artifacts = ROOT / ".artifacts"
+        artifacts.mkdir(exist_ok=True)
+        git_hash = subprocess.check_output(["git", "-C", str(ROOT), "rev-parse", "HEAD"], text=True).strip()
+        for exit_code in (0, 7):
+            with self.subTest(exit_code=exit_code), tempfile.TemporaryDirectory(prefix="phase wrapper ", dir=str(artifacts)) as temporary:
+                base = Path(temporary)
+                repo, env, runs = base / "repo", base / "env", base / "runs"
+                (repo / "scripts").mkdir(parents=True)
+                (env / "bin").mkdir(parents=True)
+                (env / "bin/python").symlink_to(sys.executable)
+                fake = repo / "fake-worker.py"
+                fake.write_text("""import argparse,json,os,pathlib,signal,sys
+p=argparse.ArgumentParser(); p.add_argument('--run-dir',required=True); a,_=p.parse_known_args()
+d=pathlib.Path(a.run_dir); d.mkdir(parents=True,exist_ok=False)
+fields=pathlib.Path('/proc/self/stat').read_text().rsplit(')',1)[1].split()
+record={'pid':os.getpid(),'start_ticks':int(fields[19]),'session':os.getsid(0),
+        'nice':os.getpriority(os.PRIO_PROCESS,0),'hup_ignored':signal.getsignal(signal.SIGHUP)==signal.SIG_IGN}
+(d/'fake-identity.json').write_text(json.dumps(record))
+print('fake worker terminal')
+raise SystemExit(EXIT_CODE)
+""".replace("EXIT_CODE", str(exit_code)))
+                entry = repo / "scripts/train.sh"
+                entry.write_text("#!/usr/bin/env bash\nexec " + shlex.join([sys.executable, str(fake)]) + ' "$@"\n')
+                entry.chmod(0o755)
+                assignment = dict(seed=42, machine="local", device="cpu", repo=str(repo), env=str(env), run_root=str(runs))
+                result = subprocess.run(phase_command(assignment, "train", git_hash), capture_output=True, text=True, timeout=10)
+                self.assertEqual(result.returncode, exit_code, result.stderr)
+                launcher_path = runs / "s42-train.launcher.json"
+                launcher = json.loads(launcher_path.read_text())
+                actual = json.loads((runs / "s42-train/fake-identity.json").read_text())
+                self.assertEqual(launcher, {k: actual[k] for k in ("pid", "start_ticks")})
+                self.assertEqual(actual["session"], actual["pid"])
+                self.assertEqual(actual["nice"], 19)
+                self.assertTrue(actual["hup_ignored"])
+                log = runs / "s42-train.launch.log"
+                self.assertIn("fake worker terminal", log.read_text())
+                original = log.read_bytes(), launcher_path.read_bytes()
+                duplicate = subprocess.run(phase_command(assignment, "train", git_hash), capture_output=True, text=True, timeout=10)
+                self.assertEqual(duplicate.returncode, 73)
+                self.assertEqual((log.read_bytes(), launcher_path.read_bytes()), original)
+
     def test_real_short_subprocess_preserves_transport_log_and_evidence(self):
         a = plan()["assignments"][0]
         with tempfile.TemporaryDirectory() as temporary:

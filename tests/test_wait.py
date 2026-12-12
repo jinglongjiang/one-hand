@@ -14,6 +14,17 @@ COUNTS = {"completed_train_runs": 3, "completed_eval_runs": 3, "completed_scenes
 
 
 class WaitTests(unittest.TestCase):
+    def test_entrypoint_works_through_external_symlink(self):
+        repo = Path(__file__).resolve().parents[1]
+        artifacts = repo / ".artifacts"
+        artifacts.mkdir(exist_ok=True)
+        with tempfile.TemporaryDirectory(dir=str(artifacts)) as temporary:
+            link = Path(temporary) / "p4-test-wait.sh"
+            link.symlink_to(repo / "scripts/wait.sh")
+            result = subprocess.run([str(link), "--help"], capture_output=True, text=True, timeout=5)
+            self.assertEqual(result.returncode, 0, result.stderr)
+            self.assertIn("handoff_prompt", result.stdout)
+
     def test_identity_short_real_process(self):
         child = subprocess.Popen(["python3", "-c", "import sys; sys.stdin.read()"], stdin=subprocess.PIPE)
         identity = process_identity(child.pid)

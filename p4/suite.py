@@ -61,11 +61,21 @@ def phase_command(assignment, mode, git_hash):
     if mode == "eval":
         arguments += ["--model-dir", str(phase_path(a, "train") / "model")]
     check = "import subprocess,sys; assert subprocess.check_output(['git','rev-parse','HEAD'],text=True).strip()==sys.argv[1], 'source commit mismatch'"
-    shell = "set -euC\ncd {}\n{}\nmkdir -p {}\nif test -e {}; then exit 73; fi\nexec {} >{} 2>&1\n".format(
+    identity = """import json,os,pathlib,sys
+pid=os.getppid()
+fields=pathlib.Path('/proc/{}/stat'.format(pid)).read_text().rsplit(')',1)[1].split()
+with pathlib.Path(sys.argv[1]).open('x') as f:
+ json.dump({'pid':pid,'start_ticks':int(fields[19])},f)
+ f.write('\\n')
+"""
+    worker = "set -euC\n{}\nexec {}\n".format(
+        shlex.join([str(Path(a["env"]) / "bin/python"), "-c", identity, str(directory) + ".launcher.json"]),
+        shlex.join(["env", "P4_ENV=" + a["env"], "nice", "-n", "19"] + arguments))
+    shell = "set -euC\ncd {}\n{}\nmkdir -p {}\nif test -e {}; then exit 73; fi\n{} >{} 2>&1 </dev/null &\nworker=$!\nwait \"$worker\"\n".format(
         shlex.quote(a["repo"]),
         shlex.join([str(Path(a["env"]) / "bin/python"), "-c", check, git_hash]),
         shlex.quote(a["run_root"]), shlex.quote(str(directory)),
-        shlex.join(["env", "P4_ENV=" + a["env"], "nice", "-n", "19"] + arguments),
+        shlex.join(["setsid", "nohup", "bash", "-c", worker]),
         shlex.quote(str(directory) + ".launch.log"))
     if a["machine"] == "local":
         return ["bash", "-c", shell]
@@ -81,6 +91,9 @@ for name in ('manifest.json','completion.json','metrics.json'):
  q=p/name
  try: r[name]=json.loads(q.read_text()) if q.exists() else None
  except ValueError: r[name]={'read_error':'invalid_json'}
+q=pathlib.Path(str(p)+'.launcher.json')
+try: r['launcher.json']=json.loads(q.read_text()) if q.exists() else None
+except ValueError: r['launcher.json']={'read_error':'invalid_json'}
 q=pathlib.Path(str(p)+'.launch.log')
 if q.exists():
  with q.open(errors='replace') as f: r['log_last_20_lines']=list(deque(f,maxlen=20))

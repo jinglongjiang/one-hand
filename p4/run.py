@@ -92,6 +92,7 @@ def seed_all(seed, threads, device):
     np.random.seed(seed)
     torch.manual_seed(seed)
     torch.set_num_threads(threads)
+    torch.set_num_interop_threads(threads)
     if device == 'cuda' and not torch.cuda.is_available():
         raise RuntimeError('CUDA requested but unavailable; no CPU fallback')
 
@@ -236,6 +237,12 @@ def main():
     exit_code = 1
     try:
         seed_all(args.seed, config['threads'], args.device)
+        import torch
+        manifest['runtime'] = dict(torch=torch.__version__, intra_threads=torch.get_num_threads(),
+                                   interop_threads=torch.get_num_interop_threads(),
+                                   omp_threads=os.environ.get('OMP_NUM_THREADS'),
+                                   blas_threads=os.environ.get('OPENBLAS_NUM_THREADS'))
+        dump(output / 'manifest.json', manifest)
         manifest['result'] = (train if args.mode == 'train' else evaluate)(config, args, output)
         exit_code = 0
     except BaseException:
