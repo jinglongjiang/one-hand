@@ -43,3 +43,5 @@ CPU运行包从学校已验证的 paper4/jasper_p4/lib/python3.10/site-packages 
 学校原母体日志提供的成本（只读现成数据，无新测）：三种子3000局IL采样93–96秒、50epochs291–292秒，总384–388秒；首次100局VAL378–446秒；RL前200局约4.02–4.39秒/局，已含100次梯度更新。只代表训练早期，不是全流程ETA，正式六场景评测另计。
 
 本机兼容库SHA256：libstdc++.so.6=9ac7e2ec283e4a4a9a1ffdf0a17d688ca90e7f9d020cb8f372af7fa5194618f0；libgcc_s.so.1=bbc0c0723c4ae25324adced7fa6ae6804ddf028fb72c5895312fc3cdba901b2d。
+
+最后一项有界传输诊断：128KiB、fresh连接、IPQoS=none与Compression=yes，15秒截止，实际4.17秒exit0（.artifacts/transport-probe-qos-result.json）。这未定位失败原因或证明完整环境可传输，因此没有扩大或重试大包。资源准入时local可用23.86GiB/load0.47、school可用26.53GiB/load5.15且仅原3个p4母体、laptop可用13.93GiB/load0.15。候选短训按每个seed固定机器、三臂顺序执行；新增school任务只用新versions，原母体目录与环境不更新。

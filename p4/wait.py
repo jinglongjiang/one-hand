@@ -10,6 +10,10 @@ import subprocess
 import time
 
 
+SCENES = ("circle_r4_h5", "square_w10_h10", "circle_r4_h10", "square_w10_h20",
+          "circle_r6_h12", "square_w14_h20")
+
+
 def process_identity(pid):
     try:
         fields = Path("/proc/{}/stat".format(pid)).read_text().rsplit(")", 1)[1].split()
@@ -18,10 +22,48 @@ def process_identity(pid):
         return None
 
 
-def verify_suite_counts(metrics):
-    expected = {"completed_train_runs": 3, "completed_eval_runs": 3,
-                "completed_scenes": 18, "total_seeds": 3, "total_scenes": 18}
-    return isinstance(metrics, dict) and all(type(metrics.get(k)) is int and metrics[k] == v for k, v in expected.items())
+def verify_suite_counts(metrics, expectation=None):
+    if expectation is None:
+        expected = {"completed_train_runs": 3, "completed_eval_runs": 3,
+                    "completed_scenes": 18, "total_seeds": 3, "total_scenes": 18}
+        return isinstance(metrics, dict) and all(type(metrics.get(k)) is int and metrics[k] == v for k, v in expected.items())
+    try:
+        methods, seeds, scenes = (expectation[k] for k in ("methods", "seeds", "scenes"))
+        if (not methods or len(set(methods)) != len(methods) or seeds != [42, 47, 48] or
+                scenes != list(SCENES) or expectation["episodes_per_scene"] != 500):
+            return False
+        runs, scene_count = len(methods) * len(seeds), len(methods) * len(seeds) * len(scenes)
+        expected = dict(completed_train_runs=runs, completed_eval_runs=runs, completed_scenes=scene_count,
+                        total_seeds=len(seeds), total_scenes=scene_count)
+        if any(type(metrics.get(k)) is not int or metrics[k] != v for k, v in expected.items()):
+            return False
+        expected_keys = {(method, seed, mode) for method in methods for seed in seeds for mode in ("train", "eval")}
+        rows = metrics["results"]
+        keys = [(r["method"], r["seed"], r["mode"]) for r in rows]
+        if len(keys) != len(expected_keys) or set(keys) != expected_keys:
+            return False
+        if set(metrics["by_method"]) != set(methods):
+            return False
+        for method in methods:
+            arm = metrics["by_method"][method]
+            if (arm["completed_train_seeds"] != seeds or arm["completed_eval_seeds"] != seeds or
+                    arm["completed_scenes"] != len(seeds) * len(scenes)):
+                return False
+        for row in rows:
+            if row["mode"] != "eval":
+                continue
+            results = row["result"]["scenes"]
+            if [s["scene"] for s in results] != scenes:
+                return False
+            for scene in results:
+                counts = scene["counts"]
+                if (set(counts) != {"ReachGoal", "Collision", "Timeout"} or
+                        any(type(n) is not int or n < 0 for n in counts.values()) or
+                        sum(counts.values()) != expectation["episodes_per_scene"]):
+                    return False
+        return True
+    except (KeyError, TypeError, AttributeError):
+        return False
 
 
 def verify_completion(run_dir, identity_mtime_ns):
@@ -37,12 +79,22 @@ def verify_completion(run_dir, identity_mtime_ns):
         if type(completion.get("exit_code")) is not int:
             raise ValueError("exit_code must be an integer")
         success = completion["state"] == "COMPLETED" and completion["exit_code"] == 0
-        if success and not verify_suite_counts(completion.get("metrics")):
-            raise ValueError("suite counts do not equal 3 training runs, 3 evaluations, 18 scenes")
+        plan_path = run_dir / "plan.json"
+        plan = json.loads(plan_path.read_text()) if plan_path.exists() else {}
+        expectation = plan.get("expectation")
+        if "methods" in plan and expectation is None:
+            raise ValueError("Paired plan has no frozen method/seed expectation")
+        if expectation is not None:
+            if (expectation["methods"] != list(plan["methods"]) or
+                    sorted((a["method"], a["seed"]) for a in plan["assignments"]) !=
+                    sorted((m, s) for m in expectation["methods"] for s in expectation["seeds"])):
+                raise ValueError("Paired expectation differs from frozen assignments")
+        if success and not verify_suite_counts(completion.get("metrics"), expectation):
+            raise ValueError("Incomplete or duplicated method/seed/scene coverage")
         return {"state": "COMPLETED" if success else "FAILED",
                 "reason": "completion_verified" if success else "controller_reported_failure",
                 "exit_code": completion["exit_code"], "metrics": completion.get("metrics", {})}
-    except (ValueError, TypeError, AttributeError) as error:
+    except (ValueError, KeyError, TypeError, AttributeError) as error:
         return {"state": "FAILED", "reason": "invalid_completion", "detail": str(error), "exit_code": None}
 
 

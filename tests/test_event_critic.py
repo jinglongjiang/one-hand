@@ -132,6 +132,33 @@ class EventCriticTests(unittest.TestCase):
         self.assertEqual(network(x).shape, (16, 1))
         self.assertTrue(torch.isfinite(network(x)).all())
 
+    def test_rl_replay_uses_frozen_next_components_and_terminal_event(self):
+        live_robot = SimpleNamespace(visible=False, kinematics='holonomic', time_step=0.25, v_pref=1)
+        robot = FullState(0, 0, 0, 0, 0.3, 2, 0, 1, 0)
+        humans = [FullState(4 + i, 3, 0, 0, 0.3, 8, 8, 1, 0) for i in range(5)]
+        env = SimpleNamespace(robot=live_robot, states=[[robot, humans], [robot, humans]],
+                              success_reward=1, collision_penalty=-0.25)
+        memory = ReplayMemory(10)
+        explorer = EventExplorer(env, live_robot, torch.device('cpu'), memory=memory, gamma=0.9)
+        network = model()
+        explorer.update_target_model(network)
+        x = states(batch=2)
+        rewards = [-0.012, 1.0]
+        expected = rewards[0] + 0.9 ** 0.25 * explorer.target_model(x[1:2]).item()
+        explorer.update_memory(list(x), [ActionXY(0, 0)] * 2, rewards)
+        self.assertEqual(len(memory), 2)
+        self.assertFalse(memory[0][1].requires_grad)
+        first_target = memory[0][1].clone()
+        self.assertAlmostEqual(scalar_value(first_target[:-1], first_target[-1:]).item(), expected, places=6)
+        self.assertAlmostEqual(first_target[:-1].sum().item(), 1.0, places=6)
+        self.assertEqual(scalar_value(memory[1][1][:-1], memory[1][1][-1:]).item(), 1.0)
+        with torch.no_grad():
+            for parameter in network.parameters():
+                parameter.add_(0.25)
+        self.assertTrue(torch.equal(memory[0][1], first_target))
+        self.assertAlmostEqual(explorer.target_model(x[1:2]).item(),
+                               (expected - rewards[0]) / (0.9 ** 0.25), places=6)
+
 
 if __name__ == '__main__':
     unittest.main()
