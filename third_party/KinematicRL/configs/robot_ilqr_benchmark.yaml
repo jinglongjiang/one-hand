@@ -1,0 +1,11 @@
+# Robot dynamics bounds and iLQR cost weights for benchmark evaluation.
+# Use with configs/sim_benchmark.yaml.
+
+control_upper_bound: [[1.0, 3.141592653589793], [0.3, 0.9]]
+control_lower_bound: [[-1.0, -3.141592653589793], [-0.3, -0.9]]
+ilqr:
+  first_order_goal_weights: [15.0, 15.0, 15.0]
+  second_order_goal_weights: [13.084, 13.084, 21.926, 2.505, 3.892]
+  first_order_control_weights: [3.0, 1.0]
+  second_order_control_weights: [5.187, 0.104]
+  human_weight: 16.168

@@ -1,0 +1,6 @@
+kind: w4-long
+seed: 42
+target: 3000
+hard_limit: 3000
+interval: 200
+case_end: 1000

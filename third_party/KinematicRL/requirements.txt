@@ -1,0 +1,11 @@
+rich==13.7.1
+Cython==3.0.8
+gymnasium==1.1.1
+opencv-python==4.5.5.64
+scikit-learn==1.6.1
+scipy==1.12.0
+stable_baselines3==2.6.0
+matplotlib==3.9.2
+tqdm>=4.66,<5
+optuna==4.7.0
+PyYAML>=6.0,<7
