@@ -5,6 +5,8 @@ ENV=${P4_ENV:-"$ROOT/p4_env"}
 WHEELS=${P4_WHEELHOUSE:?Set P4_WHEELHOUSE to the school-built wheel directory}
 BASE=${P4_PYTHON:-python3}
 export PYTHONNOUSERSITE=1 PYTHONDONTWRITEBYTECODE=1
+export TMPDIR="$ROOT/.artifacts/tmp" PIP_CACHE_DIR="$ROOT/.artifacts/pip-cache"
+mkdir -p "$TMPDIR" "$PIP_CACHE_DIR"
 "$BASE" -c 'import sys; assert sys.version_info[:2] == (3,10), sys.version'
 if [[ ! -e "$ENV/bin/python" ]]; then "$BASE" -m venv "$ENV"; fi
 "$ENV/bin/python" -m pip install --no-index --find-links "$WHEELS" pip==24.0 setuptools==65.5.0 wheel==0.38.4

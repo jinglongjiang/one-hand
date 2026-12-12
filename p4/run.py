@@ -113,10 +113,13 @@ def train(config, args, output):
     weights = output / 'model/rl_model.pth'
     if not weights.is_file():
         raise RuntimeError('Upstream did not produce final checkpoint')
+    from p4.progress import write_curve
+    curve = write_curve(output / 'model/output.log', output / 'learning-curve.csv')
     return {'checkpoint': str(weights), 'checkpoint_sha256': hashlib.sha256(weights.read_bytes()).hexdigest(),
             'ini_sha256': {name: hashlib.sha256((output / 'model' / (name + '.config')).read_bytes()).hexdigest()
                            for name in ('env', 'policy', 'train')},
-            'rl_episodes': config['training']['train_episodes'], 'il_episodes': config['training']['il_episodes']}
+            'rl_episodes': config['training']['train_episodes'], 'il_episodes': config['training']['il_episodes'],
+            'validation_curve': curve}
 
 
 def evaluate(config, args, output):

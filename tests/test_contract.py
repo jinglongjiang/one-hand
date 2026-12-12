@@ -4,11 +4,17 @@ import json
 from pathlib import Path
 import tempfile
 import unittest
+from unittest.mock import patch
 
-from p4.run import ROOT, load_config, prepare_ini
+from p4.run import ROOT, load_config, prepare_ini, verify_source
 
 
 class Contract(unittest.TestCase):
+    def test_dirty_tree_fails_before_source_or_training(self):
+        with patch('p4.run.subprocess.check_output', return_value=' M p4/run.py\n'):
+            with self.assertRaisesRegex(RuntimeError, 'dirty worktree'):
+                verify_source()
+
     def test_frozen_formal(self):
         c = load_config(ROOT / 'configs/sarl.yaml')
         self.assertEqual(c['seeds'], [42, 47, 48])
