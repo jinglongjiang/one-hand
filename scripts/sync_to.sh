@@ -1,8 +1,9 @@
 #!/usr/bin/env bash
 set -euo pipefail
 ROOT=$(cd "$(dirname "$0")/.." && pwd)
-MACHINE=${1:?usage: sync_to.sh school|4090|laptop}
+MACHINE=${1:?usage: sync_to.sh local|school|4090|laptop}
 case "$MACHINE" in
+ local) BASE="$ROOT/.artifacts" ;;
  school) BASE=/home/poult/Jasper的文档/paper4 ;;
  4090) BASE=/home/abc/temp/paper4 ;;
  laptop) BASE=/home/jasper/temp/paper4 ;;
@@ -12,6 +13,18 @@ COMMIT=$(git -C "$ROOT" rev-parse HEAD)
 DEST="$BASE/versions/$COMMIT"
 mkdir -p "$ROOT/.artifacts"
 git -C "$ROOT" bundle create "$ROOT/.artifacts/source.bundle" --all
+if [[ "$MACHINE" == local ]]; then
+ mkdir -p "$(dirname "$DEST")"
+ if [[ ! -d "$DEST/.git" ]]; then
+  git clone "$ROOT/.artifacts/source.bundle" "$DEST"
+  git -C "$DEST" checkout --detach "$COMMIT"
+ fi
+ [[ -z $(git -C "$DEST" status --porcelain) ]]
+ [[ $(git -C "$DEST" rev-parse HEAD) == "$COMMIT" ]]
+ echo "SYNC_VERIFIED $COMMIT"
+ echo "$DEST"
+ exit 0
+fi
 ssh "$MACHINE" mkdir -p "$(dirname "$DEST")"
 scp -q "$ROOT/.artifacts/source.bundle" "$MACHINE:$(dirname "$DEST")/source.bundle"
 ssh "$MACHINE" bash -s -- "$DEST" "$COMMIT" <<'REMOTE'

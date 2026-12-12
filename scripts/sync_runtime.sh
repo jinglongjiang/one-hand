@@ -20,10 +20,13 @@ else
 fi
 check='import sys,site,torch,numpy,gym,rvo2,yaml; assert sys.version_info[:2]==(3,10); assert not site.ENABLE_USER_SITE; assert torch.__version__=="2.2.2+cpu"; print(sys.version); print(torch.__version__,numpy.__version__,gym.__version__,rvo2.__file__)'
 if [[ "$MACHINE" == local ]]; then
- TMPDIR="$(dirname "$DEST")/tmp" PYTHONNOUSERSITE=1 PYTHONDONTWRITEBYTECODE=1 "$DEST/bin/python" -c "$check"
- TMPDIR="$(dirname "$DEST")/tmp" PYTHONNOUSERSITE=1 PYTHONDONTWRITEBYTECODE=1 "$DEST/bin/python" -m pip check
+ # The local system libstdc++ predates the school's RVO2 ABI; use the base Python's compatible runtime.
+ cp -L "$(dirname "$BASE")/../lib/libstdc++.so.6" "$DEST/lib/libstdc++.so.6"
+ cp -L "$(dirname "$BASE")/../lib/libgcc_s.so.1" "$DEST/lib/libgcc_s.so.1"
+ LD_LIBRARY_PATH="$DEST/lib" TMPDIR="$(dirname "$DEST")/tmp" PYTHONNOUSERSITE=1 PYTHONDONTWRITEBYTECODE=1 "$DEST/bin/python" -c "$check"
+ LD_LIBRARY_PATH="$DEST/lib" TMPDIR="$(dirname "$DEST")/tmp" PYTHONNOUSERSITE=1 PYTHONDONTWRITEBYTECODE=1 "$DEST/bin/python" -m pip check
 else
- ssh "$MACHINE" env TMPDIR="$(dirname "$DEST")/tmp" PYTHONNOUSERSITE=1 PYTHONDONTWRITEBYTECODE=1 "$DEST/bin/python" -c "$(printf '%q' "$check")"
- ssh "$MACHINE" env TMPDIR="$(dirname "$DEST")/tmp" PYTHONNOUSERSITE=1 PYTHONDONTWRITEBYTECODE=1 "$DEST/bin/python" -m pip check
+ ssh "$MACHINE" env LD_LIBRARY_PATH="$DEST/lib" TMPDIR="$(dirname "$DEST")/tmp" PYTHONNOUSERSITE=1 PYTHONDONTWRITEBYTECODE=1 "$DEST/bin/python" -c "$(printf '%q' "$check")"
+ ssh "$MACHINE" env LD_LIBRARY_PATH="$DEST/lib" TMPDIR="$(dirname "$DEST")/tmp" PYTHONNOUSERSITE=1 PYTHONDONTWRITEBYTECODE=1 "$DEST/bin/python" -m pip check
 fi
 echo "RUNTIME_READY $MACHINE $DEST"
