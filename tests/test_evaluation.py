@@ -1,4 +1,10 @@
 import copy
+import csv
+import json
+from pathlib import Path
+import subprocess
+import sys
+import tempfile
 import unittest
 
 from p4.evaluation import SCENES, run_scenes
@@ -43,6 +49,30 @@ class EvaluationTests(unittest.TestCase):
                     return episode
                 with self.assertRaises(ValueError):
                     run_scenes(fixture(), adapter)
+
+    def test_cli_writes_table_and_failure_never_completes(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            base = Path(temporary)
+            for factory in ('scene_factory', 'broken_factory'):
+                output = base / factory
+                result = subprocess.run([sys.executable, '-m', 'p4.evaluation', '--config',
+                    'configs/smoke.yaml', '--adapter', 'tests.evaluation_fixture:' + factory,
+                    '--output-dir', str(output)], capture_output=True, text=True)
+                if factory == 'scene_factory':
+                    self.assertEqual(result.returncode, 0, result.stderr)
+                    self.assertEqual(len((output / 'cases.jsonl').read_text().splitlines()), 12)
+                    self.assertEqual(len(json.loads((output / 'metrics.json').read_text())), 6)
+                    with (output / 'metrics.csv').open() as stream:
+                        table = list(csv.DictReader(stream))
+                    self.assertEqual(len(table), 6)
+                    self.assertEqual(table[0]['success_time_mean_s'], '4.0')
+                    self.assertEqual(table[0]['success_path_mean_m'], '3.0')
+                    self.assertEqual(json.loads((output / 'completion.json').read_text())['status'], 'COMPLETED')
+                else:
+                    self.assertNotEqual(result.returncode, 0)
+                    self.assertFalse((output / 'completion.json').exists())
+                    self.assertFalse((output / 'metrics.csv').exists())
+                    self.assertFalse((output / 'metrics.json').exists())
 
     def test_reject_changed_contract(self):
         for key, value in [('robot_visible', True), ('case_start', 1), ('episodes', 500)]:

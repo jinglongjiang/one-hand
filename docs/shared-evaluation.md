@@ -11,3 +11,15 @@
 `python -m unittest tests.test_evaluation`
 
 接入新的真实策略前须在开发数据上做同路径 smoke，检查场景初态与随机流、动作信息、转移、终止、逐局数据和 checkpoint 来源；不把合成测试当作真实环境或策略等价证明。
+
+## 命令行与独立文件
+
+下面命令运行仓库自带的**纯合成**适配器，不运行模型。输出目录必须不存在：
+
+```
+python -m p4.evaluation --config configs/smoke.yaml --adapter tests.evaluation_fixture:scene_factory --output-dir /home/abc/temp/paper4-transformer/lanes/L0/adapter-smoke
+```
+
+命令输出 `cases.jsonl`、六行 `metrics.csv`、`metrics.json`；全部成功后才原子写入 `completion.json`，包含适配器名称和配置哈希。失败时可能保留不完整的 `cases.jsonl` 或指标文件，不能当完成结果；新尝试必须使用新目录。该完成标记只证明入口完成及案例返回身份检查，并不证明模型来源、真实场景或公平协议。
+
+车道可将 `--adapter` 替换为 Python 模块中的 `module:scene_factory`，由自身模块事先配置并加载冻结权重；它必须提供上面的 `make_episode(scene)` 接口。把模块所在目录加入 `PYTHONPATH`；入口只向该工厂传当前场景字典和 case 编号，不启动训练，也不把测试结果传给训练程序。适配器是用户代码，可能自行训练或使用特权信息，入口无法强制禁止，必须独立审计。正式配置中不得复用此合成策略冒充导航实验。完成记录不替代各车道的版本、权重、信息及环境来源记录。
