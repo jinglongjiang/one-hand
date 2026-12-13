@@ -1,5 +1,15 @@
 [
   {
+    "path": "third_party/ST2/LICENSE",
+    "md5": "62a15d7bcf57838d09f31846e8b14cca",
+    "sha256": "7cdb8444870153776a3ca245a717e662353afca4e8f7e2166d551b90fe86170d"
+  },
+  {
+    "path": "third_party/ST2/crowd_nav/policy/ST2.py",
+    "md5": "7e2f31565b5b7320e663b39bcac4f769",
+    "sha256": "723a26f70e05b3c6f04a1e2f8662a0e7f47c67fc23e98470194aa6e3bd996a6b"
+  },
+  {
     "path": "third_party/CrowdNav/.gitignore",
     "md5": "d4b5ab63c07251875307b1abfbfcdb6b",
     "sha256": "5d1f777ce5c5aa72b8bb182a332d20807e918b766f76a5853ad64ecf32ec062b"
