@@ -4,6 +4,8 @@ import torch
 import numpy as np
 import gymnasium as gym
 
+from .pooling import masked_max, pooling_of
+
 
 class VisibleHumanMask(gym.ObservationWrapper):
     """Mark the packed sensor-visible entries, not the total population."""
@@ -60,7 +62,10 @@ def encode_varying(encoder, raw_obs, max_humans):
     pooled = embedded.new_zeros((b * n, embedded.shape[-1]))
     if nonempty.any():
         features = encoder.spatial_encoder(embedded[nonempty], key_padding_mask=~valid[nonempty])
-        pooled[nonempty] = (features * valid[nonempty].unsqueeze(-1)).sum(dim=1) / valid[nonempty].sum(dim=1, keepdim=True)
+        if pooling_of(encoder) == "max":  # p4 direction D (pooling.MaxPoolEncoder)
+            pooled[nonempty] = masked_max(features, valid[nonempty])
+        else:
+            pooled[nonempty] = (features * valid[nonempty].unsqueeze(-1)).sum(dim=1) / valid[nonempty].sum(dim=1, keepdim=True)
     temporal = encoder.positional_encoding(pooled.reshape(b, n, -1))
     causal = torch.triu(torch.ones((n, n), device=raw_obs.device), diagonal=1).bool()
     temporal = encoder.temporal_encoder(temporal, attn_mask=causal)[:, -1, :]

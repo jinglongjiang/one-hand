@@ -20,6 +20,7 @@ from p4.evaluation import SCENES
 from .run import yaml_file, controller, NATIVE
 from .six_scenes import FrozenSceneCrowdSim, sha256
 from .varying import VisibleHumanMask, encode_varying
+from .pooling import pooling_of
 
 T, H, HF, GAMMA = 100, 20, 109, 0.99
 
@@ -50,6 +51,7 @@ class Learned:
         if enc.n_past != 4 or enc.max_human_num != 5:
             raise ValueError('Unexpected checkpoint encoder')
         enc.forward_method = lambda obs: encode_varying(enc, obs, H)
+        print(f'pooling: {pooling_of(enc)} ({type(enc).__name__})', flush=True)
         self.weights = None
         enc.spatial_encoder.attention.register_forward_hook(lambda m, i, o: setattr(self, 'weights', o[1]))
         self.sha = expected
