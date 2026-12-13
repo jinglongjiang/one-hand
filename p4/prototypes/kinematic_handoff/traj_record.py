@@ -148,9 +148,8 @@ def record_scene(agent, name, scene, sim, cases, out, gamma=GAMMA):
                 action = np.clip(action, env.action_space.low, env.action_space.high)
                 arr['action'][k, t], arr['value'][k, t], arr['attn_ent'][k, t] = action, value, ent
                 if attn is not None:
-                    if visible != m:  # non-learned planners may legitimately leave the 20 m sensor range
-                        raise ValueError('Attention slot mapping assumes every human is visible')
-                    arr['attn_in'][k, t, :m] = attn
+                    if visible == m:  # slot mapping needs every human visible; otherwise attn_in stays NaN (see visible)
+                        arr['attn_in'][k, t, :m] = attn
                 hit = first_collision(arr['robot'][k, t], action, arr['humans'][k, t, :m], raw.time_step)
                 prev = np.array([raw.robot.px, raw.robot.py])
                 obs, reward, terminated, truncated, info = env.step(action)
