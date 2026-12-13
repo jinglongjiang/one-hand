@@ -4,7 +4,7 @@ import torch
 import numpy as np
 import gymnasium as gym
 
-from .pooling import masked_max, order_of, pooling_of
+from .pooling import masked_max, order_of, pooling_of, repr_of
 
 
 class VisibleHumanMask(gym.ObservationWrapper):
@@ -26,6 +26,8 @@ class VisibleHumanMask(gym.ObservationWrapper):
 
 def original_polar(encoder, robot, humans):
     """Restore the W4 mother transform without changing the W7 ablation."""
+    if repr_of(encoder) == "ego":  # p4 direction D (pooling.EgoEncoder): its own transform is the whole token
+        return encoder.transform_to_polar(robot, humans)
     r, h = encoder.transform_to_polar(robot, humans)
     theta = robot[..., 2]
     r = r.clone()

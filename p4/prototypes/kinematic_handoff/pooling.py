@@ -195,6 +195,26 @@ class TimeFirstEncoder(SpatialTemporalEncoder):
         return self.output_layer(torch.cat([pooled, robot], dim=-1))
 
 
+class EgoEncoder(SpatialTemporalEncoder):
+    """Representation ego: same modules, pooling and order as the mother; only the token re-expresses the frame
+    in the robot's own frame. Human velocity becomes velocity relative to the robot, v_h - v (cos th, sin th), so
+    token entries 2/3 are its speed and its direction relative to the heading; robot entry 4 (world heading
+    wrap(th)) becomes the heading in the robot frame, i.e. 0. Distances, theta_g, theta_h, v, w and radii are
+    already ego and unchanged. Every token is then invariant to rotating and translating the whole scene."""
+    repr = "ego"
+
+    @staticmethod
+    def transform_to_polar(robot_state, human_state):
+        th, v = robot_state[..., 2:3], robot_state[..., 3:4]
+        own = torch.stack([v * torch.cos(th), v * torch.sin(th)], dim=-1)  # (..., 1, 2), broadcast over people
+        relative = torch.cat([human_state[..., :2], human_state[..., 2:4] - own, human_state[..., 4:]], dim=-1)
+        robot, humans = SpatialTemporalEncoder.transform_to_polar(robot_state, relative)
+        return torch.cat([robot[..., :4], torch.zeros_like(robot[..., 4:])], dim=-1), humans
+
+    def forward_varying_humans(self, obs):
+        raise NotImplementedError("Use varying.encode_varying for masked observations")
+
+
 class EncoderPolicy(KinematicRLPolicy):
     encoder_class = None
 
@@ -220,9 +240,13 @@ class TimeFirstPolicy(EncoderPolicy):
     encoder_class = TimeFirstEncoder
 
 
+class EgoPolicy(EncoderPolicy):
+    encoder_class = EgoEncoder
+
+
 POLICIES = {"mean": KinematicRLPolicy, "max": MaxPoolPolicy, "smax": SignedMaxPolicy, "lse": LSEPolicy,
             "pma": RobotQueryPolicy}
-ARMS = {**POLICIES, "ts": TimeFirstPolicy}
+ARMS = {**POLICIES, "ts": TimeFirstPolicy, "ego": EgoPolicy}
 
 
 def pooling_of(encoder):
@@ -233,16 +257,26 @@ def order_of(encoder):
     return getattr(encoder, "order", "st")
 
 
+def repr_of(encoder):
+    return getattr(encoder, "repr", "world")
+
+
 def arm_of(encoder):
+    if repr_of(encoder) == "ego":
+        return "ego"
     return "ts" if order_of(encoder) == "ts" else pooling_of(encoder)
 
 
-def arm_name(pooling, order="st"):
+def arm_name(pooling, order="st", repr="world"):
     if order == "ts" and pooling != "mean":
         raise ValueError("--order ts keeps mean pooling")
+    if repr == "ego":
+        if (pooling, order) != ("mean", "st"):
+            raise ValueError("--repr ego keeps mean pooling and order st")
+        return "ego"
     return "ts" if order == "ts" else pooling
 
 
-def use_pooling(name, order="st"):
-    """Make the native KinematicRL.setup_training build the policy class for this pooling/order."""
-    importlib.import_module("crowd_nav.algorithms.kinematicrl.kinematicRL").KinematicRLPolicy = ARMS[arm_name(name, order)]
+def use_pooling(name, order="st", repr="world"):
+    """Make the native KinematicRL.setup_training build the policy class for this pooling/order/repr."""
+    importlib.import_module("crowd_nav.algorithms.kinematicrl.kinematicRL").KinematicRLPolicy = ARMS[arm_name(name, order, repr)]

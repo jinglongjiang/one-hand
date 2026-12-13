@@ -47,7 +47,7 @@ def seed_all(seed):
     torch.manual_seed(seed)
 
 
-def run(config_path, output, seed, machine, pooling="mean", order="st"):
+def run(config_path, output, seed, machine, pooling="mean", order="st", repr="world"):
     config_path, output = Path(config_path).resolve(), Path(output).resolve()
     cfg = yaml_file(config_path)
     if cfg not in (FULL, SMOKE) or seed not in SEEDS:
@@ -57,9 +57,9 @@ def run(config_path, output, seed, machine, pooling="mean", order="st"):
                              ("sim_benchmark.yaml", "train_benchmark.yaml", "policy.yaml", "robot_ilqr_benchmark.yaml")]
     if torch.cuda.is_available():
         raise RuntimeError("Use CPU only")
-    arm = arm_name(pooling, order)
-    use_pooling(pooling, order)  # before any policy is built, so IL, PPO and every saved zip carry this class
-    print(f"pooling: {pooling} order: {order} ({ARMS[arm].__name__})", flush=True)
+    arm = arm_name(pooling, order, repr)
+    use_pooling(pooling, order, repr)  # before any policy is built, so IL, PPO and every saved zip carry this class
+    print(f"pooling: {pooling} order: {order} repr: {repr} ({ARMS[arm].__name__})", flush=True)
     manifest = start_run(output, paths, machine=machine, seed=seed, device="cpu", command=sys.argv)
     il_cases, ppo_cases = case_bases(seed)
     dev_cases = range(500, cfg["case_end"])
@@ -105,7 +105,7 @@ def run(config_path, output, seed, machine, pooling="mean", order="st"):
                         learning_rate=model.learning_rate, device="cpu")
         model.set_parameters(str(il_path) + ".zip")
         if {arm_of(trainer.rl.model.policy.features_extractor), arm_of(model.policy.features_extractor)} != {arm}:
-            raise RuntimeError("Pooling/order of the built policies differs from --pooling/--order")
+            raise RuntimeError("Pooling/order/repr of the built policies differs from --pooling/--order/--repr")
         model.__class__ = LoggedPPO
         model.metric_path = str(output / "ppo-updates.jsonl")
         cb = LongCheckpoints(output, cfg["target"], cfg["hard_limit"], cfg["interval"])
@@ -131,7 +131,7 @@ def run(config_path, output, seed, machine, pooling="mean", order="st"):
             for row in evaluate_cases(model, sim, dev_cases):
                 rows.append(dict(scheduled_episodes=record["scheduled_episodes"],
                                  actual_episodes=record["actual_episodes"], **row))
-        result = dict(status="COMPLETED", seed=seed, pooling=pooling, order=order, il_case_base=il_cases, ppo_case_base=ppo_cases,
+        result = dict(status="COMPLETED", seed=seed, pooling=pooling, order=order, repr=repr, il_case_base=il_cases, ppo_case_base=ppo_cases,
                       best_il_origin=trainer.best_origin, selection=trainer.selection,
                       il_seconds=il_seconds, ppo_seconds=ppo_seconds, ppo_episodes=cb.completed,
                       ppo_updates=int(model._n_updates), ppo_timesteps=int(model.num_timesteps),
@@ -159,7 +159,9 @@ if __name__ == "__main__":
     parser.add_argument("--machine", required=True)
     parser.add_argument("--pooling", choices=sorted(POLICIES), default="mean")
     parser.add_argument("--order", choices=["st", "ts"], default="st", help="ts: temporal block per person first")
+    parser.add_argument("--repr", choices=["world", "ego"], default="world",
+                        help="ego: tokens in the robot frame, human velocity relative to the robot")
     args = parser.parse_args()
-    result = run(args.config, args.output, args.seed, args.machine, args.pooling, args.order)
-    print(json.dumps({k: result[k] for k in ("status", "pooling", "order", "best_il_origin", "ppo_episodes",
+    result = run(args.config, args.output, args.seed, args.machine, args.pooling, args.order, args.repr)
+    print(json.dumps({k: result[k] for k in ("status", "pooling", "order", "repr", "best_il_origin", "ppo_episodes",
                                              "final_checkpoint")}))
