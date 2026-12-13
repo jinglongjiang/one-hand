@@ -151,6 +151,8 @@ def record_scene(agent, name, scene, sim, cases, out, gamma=GAMMA):
                     if visible == m:  # slot mapping needs every human visible; otherwise attn_in stays NaN (see visible)
                         arr['attn_in'][k, t, :m] = attn
                 hit = first_collision(arr['robot'][k, t], action, arr['humans'][k, t, :m], raw.time_step)
+                # crowd_sim.step checks the time limit before collision: an overlap on the last step is reported as Timeout
+                timed_out = raw.global_time >= raw.time_limit - raw.time_step
                 prev = np.array([raw.robot.px, raw.robot.py])
                 obs, reward, terminated, truncated, info = env.step(action)
                 arr['reward'][k, t] = reward
@@ -163,7 +165,7 @@ def record_scene(agent, name, scene, sim, cases, out, gamma=GAMMA):
             if sum(flags.values()) != 1 or bool(flags['Timeout']) != bool(truncated):
                 raise ValueError('Ambiguous termination')
             outcome = next(o for o, v in flags.items() if v)
-            if (outcome == 'Collision') != (hit is not None):
+            if (outcome == 'Collision') != (hit is not None and not timed_out) or (outcome == 'Timeout') != timed_out:
                 raise ValueError('Collision replica disagrees with simulator')
             arr['steps'][k], arr['robot'][k, t] = t, robot_row(raw.robot)
             # Robot is invisible, so humans evolve independently of it; continue them exactly as crowd_sim.step.
@@ -175,7 +177,8 @@ def record_scene(agent, name, scene, sim, cases, out, gamma=GAMMA):
                         h.step(a, raw.time_step)
             rows.append({'scene': name, 'case_id': case, 'outcome': outcome, 'time': float(raw.global_time),
                          'path_length': distance, 'steps': t, 'initial_state_sha256': state_hash,
-                         'scene_seed': case + 1000, 'collided_human': hit, 'return': ret,
+                         'scene_seed': case + 1000, 'collided_human': None if timed_out else hit,
+                         'timeout_overlap_human': hit if timed_out else None, 'return': ret,
                          'policy': agent.label, 'checkpoint_sha256': getattr(agent, 'sha', None)})
     finally:
         env.close()
