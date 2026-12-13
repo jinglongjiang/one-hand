@@ -123,6 +123,9 @@ def test_five_unmasked_equals_twenty_masked_slots(name):
         mean = build(KinematicRLPolicy).eval().features_extractor(fixed)
     torch.testing.assert_close(actual, expected, atol=1e-5, rtol=1e-5)
     assert not torch.allclose(expected, mean)
+    with torch.no_grad():  # batch 1, as in rollouts and evaluation
+        torch.testing.assert_close(encoder(fixed[:1]), expected[:1], atol=1e-5, rtol=1e-5)
+        torch.testing.assert_close(masked(encoder)(padded[:1].reshape(1, -1)), expected[:1], atol=1e-5, rtol=1e-5)
 
 
 @pytest.mark.parametrize("name", NEW)

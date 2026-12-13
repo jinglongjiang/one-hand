@@ -175,10 +175,11 @@ class TimeFirstEncoder(SpatialTemporalEncoder):
         last frame with nobody pools to 0. Slots are treated as the same person across frames.
         """
         b, n, h, d = embedded.shape
-        tokens = self.positional_encoding(embedded.transpose(1, 2).reshape(b * h, n, d))
+        # contiguous: the upstream block calls .view on its input, and with b == 1 the reshape is a strided view
+        tokens = self.positional_encoding(embedded.transpose(1, 2).reshape(b * h, n, d).contiguous())
         causal = torch.triu(torch.ones((n, n), device=embedded.device), diagonal=1).bool()
         if mask is None:
-            last = self.temporal_encoder(tokens, attn_mask=causal)[:, -1, :].view(b, h, d)
+            last = self.temporal_encoder(tokens, attn_mask=causal)[:, -1, :].reshape(b, h, d).contiguous()
             pooled = self.spatial_encoder(last).mean(dim=1)
         else:
             valid = mask.transpose(1, 2).reshape(b * h, n)
