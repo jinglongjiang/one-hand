@@ -69,7 +69,7 @@ class SpatialTemporalEncoder(BaseFeaturesExtractor):
         # Robot speed and velocity heading
         v = r_vx
         w = r_vy
-        theta_vr = th.zeros_like(r_theta)
+        theta_vr = th.atan2(th.sin(r_theta), th.cos(r_theta))
 
         # New Robot State Shape: (..., 5) -> (d_g, theta_g, v_r, theta_vr, 0)
         polar_robot_state = th.stack([dg, theta_g, v, w, theta_vr], dim=-1)
@@ -92,7 +92,6 @@ class SpatialTemporalEncoder(BaseFeaturesExtractor):
         vh = th.hypot(h_vx, h_vy)
         theta_vh = th.atan2(h_vy, h_vx) - r_theta_exp
         theta_vh = th.atan2(th.sin(theta_vh), th.cos(theta_vh))
-        theta_vh = th.where(vh == 0, th.zeros_like(theta_vh), theta_vh)
 
         # Sum of human and robot radius
         new_h_rad = h_rad + r_rad_exp
