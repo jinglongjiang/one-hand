@@ -91,9 +91,9 @@ def train(env, policy, config, output, *, rows_for_episode=None, update_batch=No
 
 def check_split(config):
     kind = config['kind']
-    if config['seed'] != 42 or kind not in ('dev', 'smoke'):
-        raise ValueError('the shared development contract requires seed 42 and dev or smoke')
-    if not 0 <= config['rl_episodes'] <= 3000 or config['il_episodes'] < 1 or config['il_epochs'] < 1:
+    if config['seed'] not in (42, 47, 48) or kind not in ('dev', 'smoke'):
+        raise ValueError('the shared development contract requires seed 42/47/48 and dev or smoke')
+    if not 0 <= config['rl_episodes'] <= 10000 or config['il_episodes'] < 1 or config['il_epochs'] < 1:
         raise ValueError('invalid IL or RL episode budget')
     demonstration = range(config['il_start'], config['il_start'] + config['il_episodes'])
     online = range(config['online_start'], config['online_start'] + config['rl_episodes'])
@@ -115,6 +115,7 @@ def cli(factories, *, rows_for_episode=None, update_batch=None):
     parser.add_argument('--arm', required=True, choices=tuple(factories))
     parser.add_argument('--output', required=True, type=Path)
     parser.add_argument('--machine', choices=('local', 'school', 'laptop', '4090'), default='local')
+    parser.add_argument('--device', choices=('cpu', 'cuda'), default='cpu')
     args = parser.parse_args()
     rev = verify_source()
     config = yaml.safe_load(args.config.read_text())
@@ -129,12 +130,13 @@ def cli(factories, *, rows_for_episode=None, update_batch=None):
                     config_path=str(args.config.resolve()), config_sha256=sha256(args.config),
                     env_sha256=sha256(ROOT / config['env']), command=sys.argv, start_time=now(),
                     pid=os.getpid(), start_ticks=int(Path('/proc/self/stat').read_text().rsplit(')', 1)[1].split()[19]),
-                    device='cpu', cpu_threads=1, torch=str(torch.__version__), result=result)
+                    device=args.device, cpu_threads=1, torch=str(torch.__version__), result=result)
     dump(output / 'manifest.json', manifest)
     start = time.monotonic()
     try:
-        seed_all(config['seed'], 1, 'cpu')
+        seed_all(config['seed'], 1, args.device)
         env, policy = environment(config, factories[args.arm])
+        policy.set_device(args.device)
         result['parameters'] = sum(p.numel() for p in policy.model.parameters())
         progress = train(env, policy, config, output, rows_for_episode=rows_for_episode,
                          update_batch=update_batch)
