@@ -4,7 +4,7 @@ import torch
 import numpy as np
 import gymnasium as gym
 
-from .pooling import masked_max, pooling_of
+from .pooling import masked_max, order_of, pooling_of
 
 
 class VisibleHumanMask(gym.ObservationWrapper):
@@ -57,6 +57,8 @@ def encode_varying(encoder, raw_obs, max_humans):
     robot_polar, human_polar = original_polar(encoder, robots, humans)
     joint = torch.cat((human_polar, robot_polar.unsqueeze(-2).expand(-1, -1, max_humans, -1)), dim=-1)
     embedded = encoder.embedding(joint.reshape(b * n, max_humans, -1))
+    if order_of(encoder) == "ts":  # p4 direction D (pooling.TimeFirstEncoder)
+        return encoder.time_then_space(embedded.reshape(b, n, max_humans, -1), mask, robot_polar[:, -1, :])
     valid = mask.reshape(b * n, max_humans)
     nonempty = valid.any(dim=1)
     pooled = embedded.new_zeros((b * n, embedded.shape[-1]))
@@ -64,6 +66,8 @@ def encode_varying(encoder, raw_obs, max_humans):
         features = encoder.spatial_encoder(embedded[nonempty], key_padding_mask=~valid[nonempty])
         if pooling_of(encoder) == "max":  # p4 direction D (pooling.MaxPoolEncoder)
             pooled[nonempty] = masked_max(features, valid[nonempty])
+        elif pooling_of(encoder) != "mean":  # smax / lse / pma (pooling.PooledEncoder)
+            pooled[nonempty] = encoder.pool(features, valid[nonempty], robot_polar.reshape(b * n, -1)[nonempty])
         else:
             pooled[nonempty] = (features * valid[nonempty].unsqueeze(-1)).sum(dim=1) / valid[nonempty].sum(dim=1, keepdim=True)
     temporal = encoder.positional_encoding(pooled.reshape(b, n, -1))

@@ -20,7 +20,7 @@ from p4.evaluation import SCENES
 from .run import yaml_file, controller, NATIVE
 from .six_scenes import FrozenSceneCrowdSim, sha256
 from .varying import VisibleHumanMask, encode_varying
-from .pooling import pooling_of
+from .pooling import ARMS, arm_of, order_of, pooling_of
 
 T, H, HF, GAMMA = 100, 20, 109, 0.99
 
@@ -41,7 +41,7 @@ def first_collision(robot, action, humans, dt, v_max=1.0, w_max=np.pi):
 
 
 class Learned:
-    def __init__(self, checkpoint, expected):
+    def __init__(self, checkpoint, expected, arm=None):
         from stable_baselines3 import PPO
         if sha256(checkpoint) != expected:
             raise ValueError('Checkpoint hash does not match')
@@ -50,8 +50,10 @@ class Learned:
         enc = self.policy.features_extractor
         if enc.n_past != 4 or enc.max_human_num != 5:
             raise ValueError('Unexpected checkpoint encoder')
+        if arm is not None and arm_of(enc) != arm:
+            raise ValueError(f'Checkpoint encoder is {arm_of(enc)}, expected {arm}')
         enc.forward_method = lambda obs: encode_varying(enc, obs, H)
-        print(f'pooling: {pooling_of(enc)} ({type(enc).__name__})', flush=True)
+        print(f'pooling: {pooling_of(enc)} order: {order_of(enc)} ({type(enc).__name__})', flush=True)
         self.weights = None
         enc.spatial_encoder.attention.register_forward_hook(lambda m, i, o: setattr(self, 'weights', o[1]))
         self.sha = expected
@@ -200,6 +202,7 @@ def main():
     p.add_argument('--scene', required=True)
     p.add_argument('--cases', required=True, help='start:stop within 0..500')
     p.add_argument('--output', required=True)
+    p.add_argument('--arm', choices=sorted(ARMS), help='fail unless the checkpoint encoder is this pooling/order')
     a = p.parse_args()
     sim = yaml_file(NATIVE / 'configs' / 'sim_benchmark.yaml')
     if a.policy == 'ilqr':
@@ -207,7 +210,7 @@ def main():
     elif a.policy.startswith('orca'):
         agent = OrcaRobot({'orca05': 0.5, 'orca10': 1.0}[a.policy], sim['Human'])
     else:
-        agent = Learned(a.checkpoint, a.expected_sha256)
+        agent = Learned(a.checkpoint, a.expected_sha256, a.arm)
     agent.label = a.policy
     torch.set_num_threads(1)
     start, stop = map(int, a.cases.split(':'))

@@ -1,0 +1,239 @@
+"""P4 direction D arms smax / lse / pma / ts, and bitwise equality of mean / max with commit 07c4073."""
+
+import importlib
+import subprocess
+import sys
+from pathlib import Path
+
+import pytest
+import torch
+
+from crowd_nav.algorithms.kinematicrl.gated_transformer import KinematicRLPolicy
+from p4.prototypes.kinematic_handoff.pooling import (ARMS, LSEEncoder, MaxPoolPolicy, arm_name, arm_of, masked_lse,
+                                                     signed_max, sparsemax, use_pooling)
+from p4.prototypes.kinematic_handoff.varying import encode_varying
+from test_kinematic_pooling import ACT, CONFIG, OBS, build, frames
+
+NEW = ["smax", "lse", "pma", "ts"]
+D = CONFIG["embed_dim"]
+EXTRA = {"smax": 0, "lse": D, "pma": 5 * D + D + 2 * (D * D + D), "ts": 0}
+REPO = Path(__file__).resolve().parents[1]
+
+
+@pytest.fixture(autouse=True)
+def restore_native_class():
+    yield
+    use_pooling("mean")
+
+
+def masked(encoder):
+    return lambda obs: encode_varying(encoder, obs, 20)
+
+
+@pytest.fixture(scope="module")
+def old(tmp_path_factory):
+    """pooling.py and varying.py exactly as committed in 07c4073, imported as a separate package."""
+    root = tmp_path_factory.mktemp("old")
+    package = root / "old07c4073"
+    package.mkdir(parents=True, exist_ok=True)
+    (package / "__init__.py").write_text("")
+    for name in ("pooling.py", "varying.py"):
+        (package / name).write_text(subprocess.check_output(
+            ["git", "show", f"07c4073:p4/prototypes/kinematic_handoff/{name}"], cwd=REPO, text=True))
+    sys.path.insert(0, str(root))
+    try:
+        yield importlib.import_module("old07c4073.pooling"), importlib.import_module("old07c4073.varying")
+    finally:
+        sys.path.remove(str(root))
+
+
+@pytest.mark.parametrize("name", ["mean", "max"])
+def test_mean_and_max_are_bitwise_07c4073(old, name):
+    old_pooling, old_varying = old
+    old_cls = {"mean": KinematicRLPolicy, "max": old_pooling.MaxPoolPolicy}[name]
+    use_pooling(name)
+    new_cls = importlib.import_module("crowd_nav.algorithms.kinematicrl.kinematicRL").KinematicRLPolicy
+    a, b = build(old_cls), build(new_cls)
+    assert type(b) is {"mean": KinematicRLPolicy, "max": MaxPoolPolicy}[name] and arm_of(b.features_extractor) == name
+    assert list(a.state_dict()) == list(b.state_dict())
+    assert all(torch.equal(x, y) for x, y in zip(a.state_dict().values(), b.state_dict().values()))
+    fixed, padded = frames()
+    padded[:, :2, -20:] = 0  # two frames with nobody visible
+    padded[0, 2, -18:] = 0  # one frame with two people
+    with torch.no_grad():
+        for training in (False, True):  # train mode: dropout draws from the same reseeded stream
+            a.set_training_mode(training), b.set_training_mode(training)
+            torch.manual_seed(9)
+            fa = (a.features_extractor(fixed), old_varying.encode_varying(a.features_extractor, padded.reshape(3, -1), 20))
+            torch.manual_seed(9)
+            fb = (b.features_extractor(fixed), encode_varying(b.features_extractor, padded.reshape(3, -1), 20))
+            assert all(torch.equal(x, y) for x, y in zip(fa, fb))
+        torch.manual_seed(9)
+        acts_a = a(fixed, deterministic=True)
+        torch.manual_seed(9)
+        acts_b = b(fixed, deterministic=True)
+    assert all(torch.equal(x, y) for x, y in zip(acts_a, acts_b))
+
+
+@pytest.mark.parametrize("name", NEW)
+def test_construction_keeps_mother_parameters_and_rng_stream(name):
+    mother = build(KinematicRLPolicy)
+    after_mother = torch.rand(4)
+    arm = build(ARMS[name])
+    after_arm = torch.rand(4)
+    assert torch.equal(after_mother, after_arm)
+    state, reference = arm.state_dict(), mother.state_dict()
+    assert set(reference) <= set(state)
+    assert all(torch.equal(reference[k], state[k]) for k in reference)
+    assert sum(p.numel() for p in arm.parameters()) - sum(p.numel() for p in mother.parameters()) == EXTRA[name]
+    assert arm_of(arm.features_extractor) == name
+
+
+def test_extra_parameters_at_formal_size():
+    config = dict(CONFIG, embed_dim=128, features_dim=128)
+    counts = {}
+    for name in ["mean"] + NEW:
+        torch.manual_seed(0)
+        policy = ARMS[name](OBS, ACT, lambda _: 1e-3, policy_config=dict(config))
+        counts[name] = sum(p.numel() for p in policy.parameters())
+    assert {k: counts[k] - counts["mean"] for k in NEW} == {"smax": 0, "lse": 128, "pma": 33792, "ts": 0}
+
+
+@pytest.mark.parametrize("name", NEW)
+def test_masked_path_ignores_padding(name):
+    encoder = build(ARMS[name]).eval().features_extractor
+    _, padded = frames()
+    padded[0, 1, -20:] = 0  # one frame with nobody
+    padded[1, 0, -17:] = 0  # one frame with three people
+    changed = padded.clone()
+    changed[..., 33:8 + 100] = -padded[..., 33:8 + 100] + 7
+    changed[1, 0, 8 + 15:33] = 1e3  # people 4-5 of that frame are masked out
+    with torch.no_grad():
+        torch.testing.assert_close(masked(encoder)(padded.reshape(3, -1)), masked(encoder)(changed.reshape(3, -1)),
+                                   atol=0, rtol=0)
+
+
+@pytest.mark.parametrize("name", NEW)
+def test_five_unmasked_equals_twenty_masked_slots(name):
+    encoder = build(ARMS[name]).eval().features_extractor
+    fixed, padded = frames()
+    with torch.no_grad():
+        expected = encoder(fixed)  # training path: forward_fixed_human
+        actual = masked(encoder)(padded.reshape(3, -1))  # evaluation path
+        mean = build(KinematicRLPolicy).eval().features_extractor(fixed)
+    torch.testing.assert_close(actual, expected, atol=1e-5, rtol=1e-5)
+    assert not torch.allclose(expected, mean)
+
+
+@pytest.mark.parametrize("name", NEW)
+@pytest.mark.parametrize("path", ["fixed", "masked"])
+def test_gradient_reaches_every_module(name, path):
+    policy = build(ARMS[name])
+    encoder = policy.features_extractor
+    fixed, padded = frames()
+    if path == "masked":
+        encoder.forward_method = masked(encoder)
+    values, log_prob, _ = policy.evaluate_actions(fixed if path == "fixed" else padded.reshape(3, -1), torch.zeros(3, 2))
+    (values.sum() + log_prob.sum()).backward()
+    groups = [list(m.parameters()) for m in (encoder.embedding, encoder.spatial_encoder, encoder.temporal_encoder,
+                                             encoder.output_layer)]
+    groups += [[p] for n, p in encoder.named_parameters() if n.startswith(("lse_", "pma"))]
+    for grads in ([p.grad for p in g] for g in groups):
+        assert all(g is not None and torch.isfinite(g).all() for g in grads)
+        assert any(g.abs().sum() > 0 for g in grads)
+
+
+@pytest.mark.parametrize("name", NEW)
+def test_empty_frames_are_finite_with_finite_gradients(name):
+    policy = build(ARMS[name])
+    encoder = policy.features_extractor
+    _, padded = frames()
+    padded[:, :2, -20:] = 0  # two stacked frames with nobody visible
+    padded[2, :, -20:] = 0  # one sample with nobody visible in any frame
+    out = masked(encoder)(padded.reshape(3, -1))
+    assert torch.isfinite(out).all()
+    out.sum().backward()
+    assert all(p.grad is None or torch.isfinite(p.grad).all() for p in policy.parameters())
+
+
+def test_time_first_ignores_a_slot_in_frames_where_it_is_empty():
+    encoder = build(ARMS["ts"]).eval().features_extractor
+    _, padded = frames()
+    padded[:, :2, -16] = 0  # person 5 appears only in frames 3 and 4
+    changed = padded.clone()
+    changed[:, :2, 8 + 20:8 + 25] = 1e3
+    gone = padded.clone()
+    gone[:, -1, -16] = 0  # absent in the last frame: does not enter the spatial block at all
+    with torch.no_grad():
+        torch.testing.assert_close(masked(encoder)(padded.reshape(3, -1)), masked(encoder)(changed.reshape(3, -1)),
+                                   atol=0, rtol=0)
+        assert not torch.allclose(masked(encoder)(padded.reshape(3, -1)), masked(encoder)(gone.reshape(3, -1)))
+
+
+def pool_inputs():
+    torch.manual_seed(5)
+    x, mask = torch.randn(6, 20, 8), torch.zeros(6, 20, dtype=torch.bool)
+    mask[:, :5] = True
+    mask[1, 5:9] = True
+    mask[2] = False
+    junk = x.clone()
+    junk[~mask] = -1e6
+    return x, mask, junk
+
+
+def test_signed_max_keeps_sign_of_largest_magnitude():
+    x, mask, junk = pool_inputs()
+    out = signed_max(x, mask)
+    assert torch.equal(out, signed_max(junk, mask)) and torch.equal(out[2], torch.zeros(8))
+    for row in (0, 1, 3):
+        valid = x[row, mask[row]]
+        assert torch.equal(out[row], valid.gather(0, valid.abs().argmax(0, keepdim=True))[0])
+    assert (out < 0).any()
+
+
+def test_lse_limits_padding_and_empty_rows():
+    x, mask, junk = pool_inputs()
+    rows = mask.any(1)
+    mean = (x * mask.unsqueeze(-1)).sum(1)[rows] / mask.sum(1, keepdim=True)[rows]
+    peak = x.masked_fill(~mask.unsqueeze(-1), float("-inf")).max(1).values[rows]
+    # float64: in float32, tau*log(...) at tau=1e4 loses ~1e-3 to cancellation, hiding the limit
+    wide = masked_lse(x.double(), mask, torch.full((8,), 1e6, dtype=torch.float64))[rows]
+    torch.testing.assert_close(wide, mean.double(), atol=1e-5, rtol=0)
+    small = masked_lse(x, mask, torch.full((8,), 1e-3))[rows]
+    assert ((peak - small).abs() < 5e-3).all()  # tau*log(N) gap at most 1e-3*log(9)
+    tau = torch.rand(8) + 0.5
+    assert torch.equal(masked_lse(x, mask, tau), masked_lse(junk, mask, tau))
+    assert torch.equal(masked_lse(x, mask, tau)[2], torch.zeros(8))
+    rho = torch.zeros(8, requires_grad=True)
+    y = x.clone().requires_grad_()
+    masked_lse(y, mask, torch.nn.functional.softplus(rho) + 1e-3).sum().backward()
+    assert torch.isfinite(y.grad).all() and torch.isfinite(rho.grad).all() and torch.equal(y.grad[2], torch.zeros(20, 8))
+    encoder = build(ARMS["lse"]).features_extractor
+    assert isinstance(encoder, LSEEncoder)
+    torch.testing.assert_close(torch.nn.functional.softplus(encoder.lse_rho) + 1e-3, torch.ones(D))
+
+
+def test_sparsemax_is_a_sparse_distribution_over_valid_slots():
+    torch.testing.assert_close(sparsemax(torch.tensor([[2., 1., -1.]]), torch.ones(1, 3, dtype=torch.bool)),
+                               torch.tensor([[1., 0., 0.]]))
+    torch.testing.assert_close(sparsemax(torch.tensor([[.5, .4, .1]]), torch.ones(1, 3, dtype=torch.bool)),
+                               torch.tensor([[.5, .4, .1]]))
+    _, mask, _ = pool_inputs()
+    logits = (3 * torch.randn(6, 20)).requires_grad_()
+    junk = logits.detach().clone()
+    junk[~mask] = 1e6
+    p = sparsemax(logits, mask)
+    assert torch.equal(p, sparsemax(junk, mask))
+    assert (p >= 0).all() and torch.equal(p[~mask], torch.zeros(int((~mask).sum())))
+    rows = mask.any(1)
+    torch.testing.assert_close(p.sum(1)[rows], torch.ones(int(rows.sum())))
+    assert torch.equal(p[2], torch.zeros(20))
+    assert (p[mask] == 0).any()  # some valid people get exactly zero weight
+    (p * torch.randn(6, 20)).sum().backward()
+    assert torch.isfinite(logits.grad).all()
+
+
+def test_order_ts_requires_mean_pooling():
+    assert arm_name("mean", "ts") == "ts" and arm_name("lse") == "lse"
+    with pytest.raises(ValueError):
+        arm_name("max", "ts")

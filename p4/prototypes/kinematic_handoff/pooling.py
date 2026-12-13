@@ -1,13 +1,18 @@
-"""P4 direction D: masked max pooling over people in the KinematicRL spatial encoder.
+"""P4 direction D: pooling over people in the KinematicRL spatial encoder.
 
 The upstream encoder (third_party, kept byte-identical) mean-pools the spatial-attention outputs.
-This variant takes the per-channel max over valid people instead; nothing else changes, and the
-max version has exactly the same parameters, so construction consumes the same RNG stream.
+Each variant changes one thing and nothing else: max, smax (signed max), lse (learned-temperature
+LogSumExp), pma (robot-state query with sparsemax attention) replace the pooling; ts runs the
+temporal block per person before spatial attention and mean pooling. Construction consumes the
+same RNG stream as the mother, so every mother parameter keeps its seed-stream initial value.
 """
 
 import importlib
+import math
 
 import torch
+import torch.nn.functional as F
+from torch import nn
 from stable_baselines3.common.policies import ActorCriticPolicy
 
 from crowd_nav.algorithms.kinematicrl.gated_transformer import KinematicRLPolicy, SpatialTemporalEncoder
@@ -49,13 +54,194 @@ class MaxPoolPolicy(KinematicRLPolicy):
                                    features_extractor_kwargs=configs)
 
 
-POLICIES = {"mean": KinematicRLPolicy, "max": MaxPoolPolicy}
+def signed_max(features, mask):
+    """Per channel, the value (with its sign) of the valid slot with the largest |value|; empty rows give 0."""
+    idx = features.abs().masked_fill(~mask.unsqueeze(-1), -1.).argmax(dim=1, keepdim=True)
+    picked = features.gather(1, idx).squeeze(1)
+    return torch.where(mask.any(dim=1, keepdim=True), picked, torch.zeros_like(picked))
+
+
+def masked_lse(features, mask, tau):
+    """tau*log(mean over valid slots of exp(z/tau)), per channel; tau->inf gives the mean, tau->0 the max.
+
+    Stable form tau*(c + log sum exp(z/tau - c) - log N_valid) with c the valid max (any constant c gives
+    the same value and gradient, so it is detached); rows with no valid slot give 0 with finite gradients.
+    """
+    scaled = (features / tau).masked_fill(~mask.unsqueeze(-1), float("-inf"))
+    nonempty = mask.any(dim=1, keepdim=True)
+    top = torch.where(nonempty, scaled.max(dim=1).values, 0.).detach()
+    total = torch.exp(scaled - top.unsqueeze(1)).sum(dim=1)
+    count = mask.sum(dim=1, keepdim=True).clamp(min=1).to(features.dtype)
+    pooled = tau * (top + torch.log(torch.where(nonempty, total, 1.)) - torch.log(count))
+    return torch.where(nonempty, pooled, 0.)
+
+
+def sparsemax(logits, mask):
+    """Sparsemax (Martins & Astudillo 2016) over the valid slots of each row; invalid slots and empty rows get 0."""
+    nonempty = mask.any(dim=-1, keepdim=True)
+    top = torch.where(nonempty, logits.masked_fill(~mask, float("-inf")).max(dim=-1, keepdim=True).values, 0.)
+    # the threshold is >= max - 1, so an invalid slot set to max - 2 is never in the support
+    z = torch.where(mask, logits, top.detach() - 2.)
+    ordered = z.sort(dim=-1, descending=True).values
+    k = torch.arange(1, z.shape[-1] + 1, device=z.device, dtype=z.dtype)
+    cumulative = ordered.cumsum(dim=-1)
+    support = (1 + k * ordered > cumulative).sum(dim=-1, keepdim=True)
+    threshold = (cumulative.gather(-1, support - 1) - 1) / support
+    return torch.where(mask & nonempty, torch.clamp(z - threshold, min=0.), 0.)
+
+
+class PooledEncoder(SpatialTemporalEncoder):
+    """Upstream encoder with the mean over people replaced by self.pool(features, mask, robot)."""
+
+    def forward_fixed_human(self, obs):
+        # upstream forward_fixed_human with .mean(dim=1) replaced by self.pool over all five people
+        obs = self._reshape_obs_fixed_human(obs)
+        b, n, h, f_in = obs.shape
+        robot_states = obs[:, -1, 0, -self.polar_robot_state_dims :]
+        embedded = self.embedding(obs.view(b * n, h, f_in))
+        spatial_features = self.spatial_encoder(embedded)
+        everyone = torch.ones((b * n, h), dtype=torch.bool, device=obs.device)
+        robot = obs[:, :, 0, -self.polar_robot_state_dims :].reshape(b * n, -1)
+        spatial_features = self.pool(spatial_features, everyone, robot).view(b, n, -1)
+        temporal_input = self.positional_encoding(spatial_features)
+        temporal_causal_mask = torch.triu(torch.ones((n, n), device=obs.device), diagonal=1).bool()
+        temporal_features = self.temporal_encoder(temporal_input, attn_mask=temporal_causal_mask)
+        temporal_features = temporal_features[:, -1, :]
+        return self.output_layer(torch.cat([temporal_features, robot_states], dim=-1))
+
+    def forward_varying_humans(self, obs):
+        # shortcut: upstream handle_pad_obs path is unused here (evaluation uses varying.encode_varying); add if needed
+        raise NotImplementedError("Use varying.encode_varying for masked observations")
+
+
+class SignedMaxEncoder(PooledEncoder):
+    pooling = "smax"
+
+    def pool(self, features, mask, robot):
+        return signed_max(features, mask)
+
+
+class LSEEncoder(PooledEncoder):
+    pooling = "lse"
+
+    def __init__(self, observation_space, **kwargs):
+        super().__init__(observation_space, **kwargs)
+        # tau_d = softplus(rho_d) + 1e-3 starts at exactly 1; a constant fill draws no random numbers
+        self.lse_rho = nn.Parameter(torch.full((self.embedding.out_features,), math.log(math.expm1(1 - 1e-3))))
+
+    def pool(self, features, mask, robot):
+        return masked_lse(features, mask, F.softplus(self.lse_rho) + 1e-3)
+
+
+class RobotQueryEncoder(PooledEncoder):
+    """Single-query attention pooling: the query is a linear map of the frame's polar robot state (the five
+    robot dims every token also carries); keys/values are linear maps of the spatial features; sparsemax over
+    the valid people replaces softmax, so a person can get exactly zero weight."""
+    pooling = "pma"
+
+    def __init__(self, observation_space, **kwargs):
+        super().__init__(observation_space, **kwargs)
+        d = self.embedding.out_features
+        with torch.random.fork_rng():  # own draws: the global stream, hence every mother parameter, is unchanged
+            torch.manual_seed(torch.initial_seed() + 1)
+            layers = nn.Linear(self.polar_robot_state_dims, d), nn.Linear(d, d), nn.Linear(d, d)
+        # plain parameters, not nn.Linear: SB3 ortho_init would redraw Linear weights and shift the stream
+        self.pma = nn.ParameterList([nn.Parameter(t.detach().clone()) for m in layers for t in (m.weight, m.bias)])
+
+    def pool(self, features, mask, robot):
+        qw, qb, kw, kb, vw, vb = self.pma
+        query = F.linear(robot, qw, qb)
+        logits = (F.linear(features, kw, kb) @ query.unsqueeze(-1)).squeeze(-1) / math.sqrt(query.shape[-1])
+        return (sparsemax(logits, mask).unsqueeze(-1) * F.linear(features, vw, vb)).sum(dim=1)
+
+
+class TimeFirstEncoder(SpatialTemporalEncoder):
+    """Order ts: the temporal block runs over each person's own n_past tokens, then spatial attention over
+    the people of the last frame and masked mean pooling. Same modules, shapes and parameters as the mother."""
+    order = "ts"
+
+    def forward_fixed_human(self, obs):
+        obs = self._reshape_obs_fixed_human(obs)
+        return self.time_then_space(self.embedding(obs), None, obs[:, -1, 0, -self.polar_robot_state_dims :])
+
+    def forward_varying_humans(self, obs):
+        raise NotImplementedError("Use varying.encode_varying for masked observations")
+
+    def time_then_space(self, embedded, mask, robot):
+        """embedded (b, n, h, d); mask (b, n, h) bool, None = everyone valid; robot (b, 5) last-frame polar state.
+
+        A slot's frames where it is empty are no keys for later frames (each frame still attends to itself, so
+        no attention row is fully masked); only people present in the last frame enter the spatial block, and a
+        last frame with nobody pools to 0. Slots are treated as the same person across frames.
+        """
+        b, n, h, d = embedded.shape
+        tokens = self.positional_encoding(embedded.transpose(1, 2).reshape(b * h, n, d))
+        causal = torch.triu(torch.ones((n, n), device=embedded.device), diagonal=1).bool()
+        if mask is None:
+            last = self.temporal_encoder(tokens, attn_mask=causal)[:, -1, :].view(b, h, d)
+            pooled = self.spatial_encoder(last).mean(dim=1)
+        else:
+            valid = mask.transpose(1, 2).reshape(b * h, n)
+            blocked = (causal | ~valid.unsqueeze(1)) & ~torch.eye(n, dtype=torch.bool, device=embedded.device)
+            blocked = blocked.repeat_interleave(self.num_heads, dim=0)  # (b*h*heads, n, n) as MultiheadAttention wants
+            last = self.temporal_encoder(tokens, attn_mask=blocked)[:, -1, :].view(b, h, d)
+            now = mask[:, -1, :]
+            rows = now.any(dim=1)
+            pooled = last.new_zeros((b, d))
+            if rows.any():
+                spatial = self.spatial_encoder(last[rows], key_padding_mask=~now[rows])
+                pooled[rows] = (spatial * now[rows].unsqueeze(-1)).sum(dim=1) / now[rows].sum(dim=1, keepdim=True)
+        return self.output_layer(torch.cat([pooled, robot], dim=-1))
+
+
+class EncoderPolicy(KinematicRLPolicy):
+    encoder_class = None
+
+    def __init__(self, *args, **kwargs):
+        configs = self.configure(kwargs.pop("policy_config"))
+        ActorCriticPolicy.__init__(self, *args, **kwargs, features_extractor_class=self.encoder_class,
+                                   features_extractor_kwargs=configs)
+
+
+class SignedMaxPolicy(EncoderPolicy):
+    encoder_class = SignedMaxEncoder
+
+
+class LSEPolicy(EncoderPolicy):
+    encoder_class = LSEEncoder
+
+
+class RobotQueryPolicy(EncoderPolicy):
+    encoder_class = RobotQueryEncoder
+
+
+class TimeFirstPolicy(EncoderPolicy):
+    encoder_class = TimeFirstEncoder
+
+
+POLICIES = {"mean": KinematicRLPolicy, "max": MaxPoolPolicy, "smax": SignedMaxPolicy, "lse": LSEPolicy,
+            "pma": RobotQueryPolicy}
+ARMS = {**POLICIES, "ts": TimeFirstPolicy}
 
 
 def pooling_of(encoder):
     return getattr(encoder, "pooling", "mean")
 
 
-def use_pooling(name):
-    """Make the native KinematicRL.setup_training build the policy class for this pooling."""
-    importlib.import_module("crowd_nav.algorithms.kinematicrl.kinematicRL").KinematicRLPolicy = POLICIES[name]
+def order_of(encoder):
+    return getattr(encoder, "order", "st")
+
+
+def arm_of(encoder):
+    return "ts" if order_of(encoder) == "ts" else pooling_of(encoder)
+
+
+def arm_name(pooling, order="st"):
+    if order == "ts" and pooling != "mean":
+        raise ValueError("--order ts keeps mean pooling")
+    return "ts" if order == "ts" else pooling
+
+
+def use_pooling(name, order="st"):
+    """Make the native KinematicRL.setup_training build the policy class for this pooling/order."""
+    importlib.import_module("crowd_nav.algorithms.kinematicrl.kinematicRL").KinematicRLPolicy = ARMS[arm_name(name, order)]
