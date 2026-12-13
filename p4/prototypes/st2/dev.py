@@ -145,6 +145,7 @@ def cli(factories, *, rows_for_episode=None, update_batch=None):
         result['checkpoints'] = {name: sha256(output / name) for name in ('il.pt', 'final.pt')}
         dump(output / 'manifest.json', manifest)
         policy.set_phase('val')
+        policy.set_device('cpu')  # validate() is CPU-only
         for checkpoint, stage in [('il.pt', 'il_validation'), ('final.pt', 'validation')]:
             policy.model.load_state_dict(torch.load(output / checkpoint, map_location='cpu', weights_only=True))
             result[stage] = validate(env, policy, output / stage, case_ids=cases,

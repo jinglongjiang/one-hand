@@ -22,16 +22,14 @@ def rank(counts, episode):
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--run', required=True, type=Path)
-    parser.add_argument('--device', choices=('cpu', 'cuda'), default='cpu')
     args = parser.parse_args()
     manifest = json.loads((args.run / 'manifest.json').read_text())
     if manifest['status'] != 'COMPLETED':
         raise ValueError('dev run did not complete')
     config = manifest['config']
     cases = list(check_split(config))
-    seed_all(config['seed'], 1, args.device)
+    seed_all(config['seed'], 1, 'cpu')
     env, policy = environment(config)
-    policy.set_device(args.device)
     policy.set_phase('val')
     final_episode = config['rl_episodes']
     candidates = {final_episode: ('final.pt', 'validation')}
