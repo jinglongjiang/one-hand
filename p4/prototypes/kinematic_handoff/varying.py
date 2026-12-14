@@ -68,7 +68,7 @@ def encode_varying(encoder, raw_obs, max_humans):
         features = encoder.spatial_encoder(embedded[nonempty], key_padding_mask=~valid[nonempty])
         if pooling_of(encoder) == "max":  # p4 direction D (pooling.MaxPoolEncoder)
             pooled[nonempty] = masked_max(features, valid[nonempty])
-        elif pooling_of(encoder) != "mean":  # smax / lse / pma (pooling.PooledEncoder)
+        elif pooling_of(encoder) != "mean":  # smax / lse / pma / sgmax (pooling.PooledEncoder)
             pooled[nonempty] = encoder.pool(features, valid[nonempty], robot_polar.reshape(b * n, -1)[nonempty])
         else:
             pooled[nonempty] = (features * valid[nonempty].unsqueeze(-1)).sum(dim=1) / valid[nonempty].sum(dim=1, keepdim=True)

@@ -1,4 +1,4 @@
-"""P4 direction D arms smax / lse / pma / ts, and bitwise equality of mean / max with commit 07c4073."""
+"""P4 direction D arms smax / lse / pma / sgmax / ts, and bitwise equality of mean / max with commit 07c4073."""
 
 import importlib
 import subprocess
@@ -9,14 +9,15 @@ import pytest
 import torch
 
 from crowd_nav.algorithms.kinematicrl.gated_transformer import KinematicRLPolicy
-from p4.prototypes.kinematic_handoff.pooling import (ARMS, LSEEncoder, MaxPoolPolicy, arm_name, arm_of, masked_lse,
-                                                     signed_max, sparsemax, use_pooling)
+from p4.prototypes.kinematic_handoff.pooling import (ARMS, LSEEncoder, MaxPoolPolicy, SparseGatedMaxEncoder, arm_name,
+                                                     arm_of, masked_lse, masked_max, signed_max, sparsemax,
+                                                     use_pooling)
 from p4.prototypes.kinematic_handoff.varying import encode_varying
 from test_kinematic_pooling import ACT, CONFIG, OBS, build, frames
 
-NEW = ["smax", "lse", "pma", "ts"]
+NEW = ["smax", "lse", "pma", "sgmax", "ts"]
 D = CONFIG["embed_dim"]
-EXTRA = {"smax": 0, "lse": D, "pma": 5 * D + D + 2 * (D * D + D), "ts": 0}
+EXTRA = {"smax": 0, "lse": D, "pma": 5 * D + D + 2 * (D * D + D), "sgmax": 5 * D + D + D * D + D, "ts": 0}
 REPO = Path(__file__).resolve().parents[1]
 
 
@@ -96,7 +97,8 @@ def test_extra_parameters_at_formal_size():
         torch.manual_seed(0)
         policy = ARMS[name](OBS, ACT, lambda _: 1e-3, policy_config=dict(config))
         counts[name] = sum(p.numel() for p in policy.parameters())
-    assert {k: counts[k] - counts["mean"] for k in NEW} == {"smax": 0, "lse": 128, "pma": 33792, "ts": 0}
+    assert {k: counts[k] - counts["mean"] for k in NEW} == {"smax": 0, "lse": 128, "pma": 33792, "sgmax": 17280,
+                                                             "ts": 0}
 
 
 @pytest.mark.parametrize("name", NEW)
@@ -140,7 +142,7 @@ def test_gradient_reaches_every_module(name, path):
     (values.sum() + log_prob.sum()).backward()
     groups = [list(m.parameters()) for m in (encoder.embedding, encoder.spatial_encoder, encoder.temporal_encoder,
                                              encoder.output_layer)]
-    groups += [[p] for n, p in encoder.named_parameters() if n.startswith(("lse_", "pma"))]
+    groups += [[p] for n, p in encoder.named_parameters() if n.startswith(("lse_", "pma", "sgmax"))]
     for grads in ([p.grad for p in g] for g in groups):
         assert all(g is not None and torch.isfinite(g).all() for g in grads)
         assert any(g.abs().sum() > 0 for g in grads)
@@ -240,3 +242,45 @@ def test_order_ts_requires_mean_pooling():
     assert arm_name("mean", "ts") == "ts" and arm_name("lse") == "lse"
     with pytest.raises(ValueError):
         arm_name("max", "ts")
+
+
+def gate_inputs():
+    encoder = build(ARMS["sgmax"]).eval().features_extractor
+    assert isinstance(encoder, SparseGatedMaxEncoder)
+    x, mask, _ = pool_inputs()
+    torch.manual_seed(6)
+    features, robot = 3 * torch.randn(6, 20, D), torch.randn(6, 5)
+    qw, qb, kw, kb = encoder.sgmax
+    query = torch.nn.functional.linear(robot, qw, qb)
+    alpha = sparsemax((torch.nn.functional.linear(features, kw, kb) @ query.unsqueeze(-1)).squeeze(-1) / D ** .5, mask)
+    return encoder, features, mask, robot, query, alpha
+
+
+def test_sgmax_is_the_gated_max_over_the_sparsemax_support():
+    encoder, features, mask, robot, _, alpha = gate_inputs()
+    with torch.no_grad():
+        out = encoder.pool(features, mask, robot)
+    for row in range(6):
+        support = mask[row] & (alpha[row] > 0)
+        if not support.any():
+            assert torch.equal(out[row], torch.zeros(D))
+            continue
+        gated = alpha[row, support, None] / (alpha[row].max() + 1e-6) * features[row, support]
+        torch.testing.assert_close(out[row], gated.max(0).values, atol=0, rtol=0)
+    assert torch.equal(out[2], torch.zeros(D))  # row with nobody valid
+    assert ((alpha > 0).sum(1)[mask.any(1)] < mask.sum(1)[mask.any(1)]).any()  # some valid people are gated out
+    assert not torch.allclose(out, masked_max(features, mask))
+
+
+def test_sgmax_ignores_features_of_people_with_zero_gate():
+    encoder, features, mask, robot, query, alpha = gate_inputs()
+    _, _, kw, _ = encoder.sgmax
+    away = (kw.T @ query.unsqueeze(-1)).squeeze(-1).detach()  # moving z along -away only lowers that person's logit
+    gone = mask & (alpha == 0)
+    assert gone.any()
+    changed = features.clone()
+    changed[gone] = features[gone] - 50 * (away / away.norm(dim=1, keepdim=True)).unsqueeze(1).expand(-1, 20, -1)[gone]
+    with torch.no_grad():
+        out = encoder.pool(features, mask, robot)
+        torch.testing.assert_close(encoder.pool(changed, mask, robot), out, atol=0, rtol=0)
+        torch.testing.assert_close(encoder.pool(features, mask & (alpha > 0), robot), out, atol=0, rtol=0)

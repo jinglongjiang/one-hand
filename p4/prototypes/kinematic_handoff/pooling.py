@@ -2,7 +2,8 @@
 
 The upstream encoder (third_party, kept byte-identical) mean-pools the spatial-attention outputs.
 Each variant changes one thing and nothing else: max, smax (signed max), lse (learned-temperature
-LogSumExp), pma (robot-state query with sparsemax attention) replace the pooling; ts runs the
+LogSumExp), pma (robot-state query with sparsemax attention), sgmax (sparsemax-gated channel max) replace
+the pooling; ts runs the
 temporal block per person before spatial attention and mean pooling. Construction consumes the
 same RNG stream as the mother, so every mother parameter keeps its seed-stream initial value.
 """
@@ -155,6 +156,29 @@ class RobotQueryEncoder(PooledEncoder):
         return (sparsemax(logits, mask).unsqueeze(-1) * F.linear(features, vw, vb)).sum(dim=1)
 
 
+class SparseGatedMaxEncoder(PooledEncoder):
+    """Sparse-gated extreme pooling: pma's gate (robot-state query, linear keys, sparsemax over the valid people)
+    scales each person's features by alpha_i / max_j alpha_j, then the per-channel max is taken over the people
+    with nonzero gate only; no value map. A person with zero gate cannot affect the pooled features."""
+    pooling = "sgmax"
+
+    def __init__(self, observation_space, **kwargs):
+        super().__init__(observation_space, **kwargs)
+        d = self.embedding.out_features
+        with torch.random.fork_rng():  # own draws, as in RobotQueryEncoder: every mother parameter is unchanged
+            torch.manual_seed(torch.initial_seed() + 1)
+            layers = nn.Linear(self.polar_robot_state_dims, d), nn.Linear(d, d)
+        self.sgmax = nn.ParameterList([nn.Parameter(t.detach().clone()) for m in layers for t in (m.weight, m.bias)])
+
+    def pool(self, features, mask, robot):
+        qw, qb, kw, kb = self.sgmax
+        query = F.linear(robot, qw, qb)
+        logits = (F.linear(features, kw, kb) @ query.unsqueeze(-1)).squeeze(-1) / math.sqrt(query.shape[-1])
+        alpha = sparsemax(logits, mask)
+        gate = alpha / (alpha.max(dim=1, keepdim=True).values + 1e-6)
+        return masked_max(gate.unsqueeze(-1) * features, mask & (alpha > 0))
+
+
 class TimeFirstEncoder(SpatialTemporalEncoder):
     """Order ts: the temporal block runs over each person's own n_past tokens, then spatial attention over
     the people of the last frame and masked mean pooling. Same modules, shapes and parameters as the mother."""
@@ -236,6 +260,10 @@ class RobotQueryPolicy(EncoderPolicy):
     encoder_class = RobotQueryEncoder
 
 
+class SparseGatedMaxPolicy(EncoderPolicy):
+    encoder_class = SparseGatedMaxEncoder
+
+
 class TimeFirstPolicy(EncoderPolicy):
     encoder_class = TimeFirstEncoder
 
@@ -245,7 +273,7 @@ class EgoPolicy(EncoderPolicy):
 
 
 POLICIES = {"mean": KinematicRLPolicy, "max": MaxPoolPolicy, "smax": SignedMaxPolicy, "lse": LSEPolicy,
-            "pma": RobotQueryPolicy}
+            "pma": RobotQueryPolicy, "sgmax": SparseGatedMaxPolicy}
 ARMS = {**POLICIES, "ts": TimeFirstPolicy, "ego": EgoPolicy}
 
 
