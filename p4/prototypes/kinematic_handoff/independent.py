@@ -19,6 +19,7 @@ from stable_baselines3 import PPO
 from .diagnostic import CircleTrainer, KinematicRL, NATIVE, ROOT
 from .diagnostic_long import LoggedPPO, LongCheckpoints
 from .env import make_train_env
+from . import expert_cache
 from .pooling import ARMS, POLICIES, arm_name, arm_of, use_pooling
 from .provenance import finish_run, sha256, start_run
 from .run import append_registry, yaml_file
@@ -79,8 +80,11 @@ def run(config_path, output, seed, machine, pooling="mean", order="st", repr="wo
         trainer = CircleTrainer(sim, train, policy, robot, output, range(cfg["selection_cases"]),
                                 il_cases=il_cases, ppo_cases=ppo_cases, start=start)
         il_path = output / "imitation_PPO"
-        trainer.imitation_learning(cfg["expert_episodes"], cfg["il_epochs"],
-                                   str(output / "expert_ilqr.npz"), str(il_path))
+        cache = expert_cache.key(machine, seed, start, cfg["expert_episodes"], train["n_envs"], paths[1:])
+        expert_status = expert_cache.imitation_learning(
+            trainer, output.parent.parent / "expert-cache" / cache, output / "expert_ilqr.npz", il_path,
+            cfg["expert_episodes"], cfg["il_epochs"])
+        print(f"expert cache {cache}: {expert_status}", flush=True)
         if len(trainer.selection) != 9:
             raise RuntimeError("Expected all five BC and four DAgger selection points")
         il_seconds = time.monotonic() - trainer.started
@@ -137,6 +141,7 @@ def run(config_path, output, seed, machine, pooling="mean", order="st", repr="wo
                       ppo_updates=int(model._n_updates), ppo_timesteps=int(model.num_timesteps),
                       budget_timesteps=budget, final_checkpoint=cb.records[-1]["checkpoint"], contract=cfg,
                       il_model_sha256=sha256(il_path.with_suffix(".zip")),
+                      expert_cache=dict(key=cache, status=expert_status),
                       demonstration_sha256=sha256(output / "expert_ilqr.npz"),
                       updates_sha256=sha256(output / "ppo-updates.jsonl"))
         return finish_run(output, manifest, result, rows, stage_records + cb.records, dev_cases, 0)
