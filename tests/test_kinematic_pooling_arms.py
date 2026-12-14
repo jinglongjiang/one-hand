@@ -1,4 +1,4 @@
-"""P4 direction D arms smax / lse / pma / sgmax / ts, and bitwise equality of mean / max with commit 07c4073."""
+"""P4 direction D arms smax / lse / pma / sgmax / ts / tsmax, and bitwise equality of mean / max with commit 07c4073."""
 
 import importlib
 import subprocess
@@ -15,10 +15,10 @@ from p4.prototypes.kinematic_handoff.pooling import (ARMS, LSEEncoder, MaxPoolPo
 from p4.prototypes.kinematic_handoff.varying import encode_varying
 from test_kinematic_pooling import ACT, CONFIG, OBS, build, frames
 
-NEW = ["smax", "lse", "pma", "sgmax", "ts", "group"]
+NEW = ["smax", "lse", "pma", "sgmax", "ts", "group", "tsmax"]
 D = CONFIG["embed_dim"]
 EXTRA = {"smax": 0, "lse": D, "pma": 5 * D + D + 2 * (D * D + D), "sgmax": 5 * D + D + D * D + D, "ts": 0,
-         "group": 5 * D + D + D * D}
+         "group": 5 * D + D + D * D, "tsmax": 0}
 REPO = Path(__file__).resolve().parents[1]
 
 
@@ -99,7 +99,7 @@ def test_extra_parameters_at_formal_size():
         policy = ARMS[name](OBS, ACT, lambda _: 1e-3, policy_config=dict(config))
         counts[name] = sum(p.numel() for p in policy.parameters())
     assert {k: counts[k] - counts["mean"] for k in NEW} == {"smax": 0, "lse": 128, "pma": 33792, "sgmax": 17280,
-                                                             "ts": 0, "group": 17152}
+                                                             "ts": 0, "group": 17152, "tsmax": 0}
 
 
 @pytest.mark.parametrize("name", NEW)
@@ -239,10 +239,14 @@ def test_sparsemax_is_a_sparse_distribution_over_valid_slots():
     assert torch.isfinite(logits.grad).all()
 
 
-def test_order_ts_requires_mean_pooling():
-    assert arm_name("mean", "ts") == "ts" and arm_name("lse") == "lse"
+def test_order_ts_takes_mean_or_max_pooling():
+    assert arm_name("mean", "ts") == "ts" and arm_name("max", "ts") == "tsmax" and arm_name("lse") == "lse"
+    assert arm_name("max") == "max" and arm_name("mean") == "mean"
+    for pooling in ("smax", "lse", "pma", "sgmax", "group"):
+        with pytest.raises(ValueError):
+            arm_name(pooling, "ts")
     with pytest.raises(ValueError):
-        arm_name("max", "ts")
+        arm_name("max", "ts", "ego")
 
 
 def gate_inputs():
@@ -359,3 +363,99 @@ def test_group_merge_parameters_get_gradient_from_five_people():
     (values.sum() + log_prob.sum()).backward()
     assert len(policy.features_extractor.group) == 3  # Wq, bq, Wk: no key bias
     assert all(p.grad.abs().sum() > 0 for p in policy.features_extractor.group)
+
+
+def test_tsmax_is_ts_with_the_people_mean_replaced_by_max():
+    ts, tsmax = build(ARMS["ts"]).eval(), build(ARMS["tsmax"]).eval()
+    assert list(ts.state_dict()) == list(tsmax.state_dict())
+    assert all(torch.equal(x, y) for x, y in zip(ts.state_dict().values(), tsmax.state_dict().values()))
+    fixed, padded = frames()
+    padded[0, -1, -18:] = 0  # last frame of sample 0: two people
+    spatial, pooled = [], []
+    encoder = tsmax.features_extractor
+    encoder.spatial_encoder.register_forward_hook(lambda m, i, o: spatial.append(o))
+    encoder.output_layer.register_forward_hook(lambda m, i, o: pooled.append(i[0][:, :D]))
+    with torch.no_grad():
+        out = encoder(fixed)
+        masked(encoder)(padded.reshape(3, -1))
+        assert not torch.allclose(out, ts.features_extractor(fixed))
+    assert torch.equal(pooled[0], spatial[0].max(dim=1).values)  # training path: every person
+    assert torch.equal(pooled[1][0], spatial[1][0, :2].max(dim=0).values)  # masked path: valid people only
+    assert torch.equal(pooled[1][1:], spatial[1][1:, :5].max(dim=1).values)
+
+
+def test_tsmax_ignores_arbitrary_values_of_masked_people():
+    encoder = build(ARMS["tsmax"]).eval().features_extractor
+    _, padded = frames()
+    padded[0, -1, -17:] = 0  # last frame: people 4-5 masked
+    padded[1, :2, -16] = 0  # person 5 present only in frames 3-4
+    changed = padded.clone()
+    torch.manual_seed(4)
+    junk = 1e4 * torch.randn_like(changed)
+    hidden = torch.zeros_like(changed, dtype=torch.bool)
+    for b, f in zip(*torch.nonzero(torch.ones(3, 4), as_tuple=True)):
+        for slot in torch.nonzero(padded[b, f, -20:] == 0).flatten():
+            hidden[b, f, 8 + 5 * slot:8 + 5 * slot + 5] = True
+    changed[hidden] = junk[hidden]
+    with torch.no_grad():
+        torch.testing.assert_close(masked(encoder)(padded.reshape(3, -1)), masked(encoder)(changed.reshape(3, -1)),
+                                   atol=0, rtol=0)
+
+
+def test_tsmax_is_invariant_to_person_order():
+    encoder = build(ARMS["tsmax"]).eval().features_extractor
+    fixed, padded = frames()
+    people = fixed.reshape(3, 4, 33)[..., 8:].reshape(3, 4, 5, 5)
+    order = torch.tensor([3, 0, 4, 2, 1])
+    shuffled = fixed.reshape(3, 4, 33).clone()
+    shuffled[..., 8:] = people[:, :, order].reshape(3, 4, 25)
+    slots = torch.tensor([7, 0, 13, 2, 19])  # the five people moved to other of the 20 slots, junk elsewhere
+    moved = padded.clone()
+    moved[..., 8:8 + 100] = 50 * torch.randn(3, 4, 100)
+    view = moved[..., 8:8 + 100].reshape(3, 4, 20, 5)
+    view[:, :, slots] = people
+    moved[..., 8:8 + 100] = view.reshape(3, 4, 100)
+    moved[..., -20:] = 0
+    moved[..., -20 + slots] = 1
+    with torch.no_grad():
+        expected = encoder(fixed)
+        torch.testing.assert_close(encoder(shuffled.reshape(3, -1)), expected, atol=1e-5, rtol=1e-5)
+        torch.testing.assert_close(masked(encoder)(padded.reshape(3, -1)), expected, atol=1e-5, rtol=1e-5)
+        torch.testing.assert_close(masked(encoder)(moved.reshape(3, -1)), expected, atol=1e-5, rtol=1e-5)
+
+
+def test_tsmax_empty_last_frame_pools_to_zero_like_max():
+    tsmax = build(ARMS["tsmax"]).eval().features_extractor
+    mx = build(ARMS["max"]).eval().features_extractor
+    _, padded = frames()
+    padded[0, -1, -20:] = 0  # nobody in the last frame
+    padded[1, :, -20:] = 0  # nobody in any frame
+    robot = []
+    tsmax.output_layer.register_forward_hook(lambda m, i, o: robot.append(i[0]))
+    mx.temporal_encoder.register_forward_hook(lambda m, i, o: robot.append(i[0]))
+    with torch.no_grad():
+        out = masked(tsmax)(padded.reshape(3, -1))
+        masked(mx)(padded.reshape(3, -1))
+    D_ = tsmax.embedding.out_features
+    assert torch.equal(robot[0][:2, :D_], torch.zeros(2, D_))  # pooled people vector is exactly 0
+    pos = mx.positional_encoding(torch.zeros(1, 4, D_))
+    torch.testing.assert_close(robot[1][1], pos[0], atol=0, rtol=0)  # max arm: empty frames pool to 0 as well
+    assert torch.isfinite(out).all()
+
+
+def test_tsmax_train_and_eval_modes_agree_without_dropout():
+    torch.manual_seed(3)
+    policy = ARMS["tsmax"](OBS, ACT, lambda _: 1e-3, policy_config=dict(CONFIG, dropout=0.))
+    encoder = policy.features_extractor
+    fixed, padded = frames()
+    padded[0, -1, -18:] = 0
+    with torch.no_grad():
+        outs = []
+        for training in (True, False):
+            policy.set_training_mode(training)
+            outs.append((encoder(fixed), masked(encoder)(padded.reshape(3, -1)),
+                         encoder(fixed), masked(encoder)(padded.reshape(3, -1))))
+    for a, b, c, d in outs:  # repeated calls in one mode are bitwise equal: no randomness without dropout
+        assert torch.equal(a, c) and torch.equal(b, d)
+    for x, y in zip(*outs):  # not bitwise across modes: eval mode takes torch's attention fast path
+        torch.testing.assert_close(x, y, atol=1e-5, rtol=1e-5)

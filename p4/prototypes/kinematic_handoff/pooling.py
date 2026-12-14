@@ -4,7 +4,7 @@ The upstream encoder (third_party, kept byte-identical) mean-pools the spatial-a
 Each variant changes one thing and nothing else: max, smax (signed max), lse (learned-temperature
 LogSumExp), pma (robot-state query with sparsemax attention), sgmax (sparsemax-gated channel max) replace
 the pooling; ts runs the
-temporal block per person before spatial attention and mean pooling. Construction consumes the
+temporal block per person before spatial attention and mean pooling; tsmax is ts with max pooling. Construction consumes the
 same RNG stream as the mother, so every mother parameter keeps its seed-stream initial value.
 """
 
@@ -262,7 +262,7 @@ class TimeFirstEncoder(SpatialTemporalEncoder):
         causal = torch.triu(torch.ones((n, n), device=embedded.device), diagonal=1).bool()
         if mask is None:
             last = self.temporal_encoder(tokens, attn_mask=causal)[:, -1, :].reshape(b, h, d).contiguous()
-            pooled = self.spatial_encoder(last).mean(dim=1)
+            pooled = self.pool_people(self.spatial_encoder(last), None)
         else:
             valid = mask.transpose(1, 2).reshape(b * h, n)
             blocked = (causal | ~valid.unsqueeze(1)) & ~torch.eye(n, dtype=torch.bool, device=embedded.device)
@@ -273,8 +273,24 @@ class TimeFirstEncoder(SpatialTemporalEncoder):
             pooled = last.new_zeros((b, d))
             if rows.any():
                 spatial = self.spatial_encoder(last[rows], key_padding_mask=~now[rows])
-                pooled[rows] = (spatial * now[rows].unsqueeze(-1)).sum(dim=1) / now[rows].sum(dim=1, keepdim=True)
+                pooled[rows] = self.pool_people(spatial, now[rows])
         return self.output_layer(torch.cat([pooled, robot], dim=-1))
+
+    def pool_people(self, spatial, now):
+        """Mean over the people valid in the last frame (now None = everyone)."""
+        if now is None:
+            return spatial.mean(dim=1)
+        return (spatial * now.unsqueeze(-1)).sum(dim=1) / now.sum(dim=1, keepdim=True)
+
+
+class TimeFirstMaxEncoder(TimeFirstEncoder):
+    """Arm tsmax: ts with the per-channel max over the people in place of the mean, exactly as the max arm pools
+    (torch max when everyone is valid, masked_max otherwise). Masked people never enter the max; a last frame with
+    nobody pools to 0, as in ts and max. Same modules and parameters as ts."""
+    pooling = "max"
+
+    def pool_people(self, spatial, now):
+        return spatial.max(dim=1).values if now is None else masked_max(spatial, now)
 
 
 class EgoEncoder(SpatialTemporalEncoder):
@@ -330,13 +346,17 @@ class TimeFirstPolicy(EncoderPolicy):
     encoder_class = TimeFirstEncoder
 
 
+class TimeFirstMaxPolicy(EncoderPolicy):
+    encoder_class = TimeFirstMaxEncoder
+
+
 class EgoPolicy(EncoderPolicy):
     encoder_class = EgoEncoder
 
 
 POLICIES = {"mean": KinematicRLPolicy, "max": MaxPoolPolicy, "smax": SignedMaxPolicy, "lse": LSEPolicy,
             "pma": RobotQueryPolicy, "sgmax": SparseGatedMaxPolicy, "group": GroupLocalPolicy}
-ARMS = {**POLICIES, "ts": TimeFirstPolicy, "ego": EgoPolicy}
+ARMS = {**POLICIES, "ts": TimeFirstPolicy, "tsmax": TimeFirstMaxPolicy, "ego": EgoPolicy}
 
 
 def pooling_of(encoder):
@@ -354,17 +374,21 @@ def repr_of(encoder):
 def arm_of(encoder):
     if repr_of(encoder) == "ego":
         return "ego"
-    return "ts" if order_of(encoder) == "ts" else pooling_of(encoder)
+    if order_of(encoder) == "ts":
+        return "tsmax" if pooling_of(encoder) == "max" else "ts"
+    return pooling_of(encoder)
 
 
 def arm_name(pooling, order="st", repr="world"):
-    if order == "ts" and pooling != "mean":
-        raise ValueError("--order ts keeps mean pooling")
+    if order == "ts" and pooling not in ("mean", "max"):
+        raise ValueError("--order ts takes mean (arm ts) or max (arm tsmax) pooling")
     if repr == "ego":
         if (pooling, order) != ("mean", "st"):
             raise ValueError("--repr ego keeps mean pooling and order st")
         return "ego"
-    return "ts" if order == "ts" else pooling
+    if order == "ts":
+        return "tsmax" if pooling == "max" else "ts"
+    return pooling
 
 
 def use_pooling(name, order="st", repr="world"):
