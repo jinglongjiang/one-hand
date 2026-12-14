@@ -59,6 +59,8 @@ def encode_varying(encoder, raw_obs, max_humans):
     robot_polar, human_polar = original_polar(encoder, robots, humans)
     joint = torch.cat((human_polar, robot_polar.unsqueeze(-2).expand(-1, -1, max_humans, -1)), dim=-1)
     embedded = encoder.embedding(joint.reshape(b * n, max_humans, -1))
+    if pooling_of(encoder) == "group":  # p4 direction G (pooling.GroupLocalEncoder)
+        return encoder.group_encode(embedded.reshape(b, n, max_humans, -1), mask, human_polar[..., 0], robot_polar)
     if order_of(encoder) == "ts":  # p4 direction D (pooling.TimeFirstEncoder)
         return encoder.time_then_space(embedded.reshape(b, n, max_humans, -1), mask, robot_polar[:, -1, :])
     valid = mask.reshape(b * n, max_humans)

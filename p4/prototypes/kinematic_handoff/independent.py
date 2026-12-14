@@ -47,7 +47,7 @@ def seed_all(seed):
     torch.manual_seed(seed)
 
 
-def run(config_path, output, seed, machine, pooling="mean", order="st", repr="world"):
+def run(config_path, output, seed, machine, pooling="mean", order="st", repr="world", start="circle"):
     config_path, output = Path(config_path).resolve(), Path(output).resolve()
     cfg = yaml_file(config_path)
     if cfg not in (FULL, SMOKE) or seed not in SEEDS:
@@ -59,7 +59,7 @@ def run(config_path, output, seed, machine, pooling="mean", order="st", repr="wo
         raise RuntimeError("Use CPU only")
     arm = arm_name(pooling, order, repr)
     use_pooling(pooling, order, repr)  # before any policy is built, so IL, PPO and every saved zip carry this class
-    print(f"pooling: {pooling} order: {order} repr: {repr} ({ARMS[arm].__name__})", flush=True)
+    print(f"pooling: {pooling} order: {order} repr: {repr} start: {start} ({ARMS[arm].__name__})", flush=True)
     manifest = start_run(output, paths, machine=machine, seed=seed, device="cpu", command=sys.argv)
     il_cases, ppo_cases = case_bases(seed)
     dev_cases = range(500, cfg["case_end"])
@@ -77,7 +77,7 @@ def run(config_path, output, seed, machine, pooling="mean", order="st", repr="wo
         seed_all(seed)
         robot = setup_robot_ilqr_config(str(paths[4]))
         trainer = CircleTrainer(sim, train, policy, robot, output, range(cfg["selection_cases"]),
-                                il_cases=il_cases, ppo_cases=ppo_cases)
+                                il_cases=il_cases, ppo_cases=ppo_cases, start=start)
         il_path = output / "imitation_PPO"
         trainer.imitation_learning(cfg["expert_episodes"], cfg["il_epochs"],
                                    str(output / "expert_ilqr.npz"), str(il_path))
@@ -89,7 +89,7 @@ def run(config_path, output, seed, machine, pooling="mean", order="st", repr="wo
         # PPO stage: identical to diagnostic_long.run (r7) with this seed and case base.
         ppo_start = time.monotonic()
         seed_all(seed)
-        env = make_train_env(sim, seed=ppo_cases, n_envs=6)
+        env = make_train_env(sim, seed=ppo_cases, n_envs=6, start=start)
         raw = env.envs[0].unwrapped
         policy_config = dict(policy["KinematicRLPolicy"], handle_pad_obs=False,
                              robot_state_dims=raw.robot_state_dims, human_state_dims=raw.human_state_dims,
@@ -131,7 +131,7 @@ def run(config_path, output, seed, machine, pooling="mean", order="st", repr="wo
             for row in evaluate_cases(model, sim, dev_cases):
                 rows.append(dict(scheduled_episodes=record["scheduled_episodes"],
                                  actual_episodes=record["actual_episodes"], **row))
-        result = dict(status="COMPLETED", seed=seed, pooling=pooling, order=order, repr=repr, il_case_base=il_cases, ppo_case_base=ppo_cases,
+        result = dict(status="COMPLETED", seed=seed, pooling=pooling, order=order, repr=repr, start=start, il_case_base=il_cases, ppo_case_base=ppo_cases,
                       best_il_origin=trainer.best_origin, selection=trainer.selection,
                       il_seconds=il_seconds, ppo_seconds=ppo_seconds, ppo_episodes=cb.completed,
                       ppo_updates=int(model._n_updates), ppo_timesteps=int(model.num_timesteps),
@@ -161,7 +161,9 @@ if __name__ == "__main__":
     parser.add_argument("--order", choices=["st", "ts"], default="st", help="ts: temporal block per person first")
     parser.add_argument("--repr", choices=["world", "ego"], default="world",
                         help="ego: tokens in the robot frame, human velocity relative to the robot")
+    parser.add_argument("--start", choices=["circle", "converge"], default="circle",
+                        help="converge: odd IL/PPO training cases use env.ConvergeStartCrowdSim's converging start")
     args = parser.parse_args()
-    result = run(args.config, args.output, args.seed, args.machine, args.pooling, args.order, args.repr)
-    print(json.dumps({k: result[k] for k in ("status", "pooling", "order", "repr", "best_il_origin", "ppo_episodes",
+    result = run(args.config, args.output, args.seed, args.machine, args.pooling, args.order, args.repr, args.start)
+    print(json.dumps({k: result[k] for k in ("status", "pooling", "order", "repr", "start", "best_il_origin", "ppo_episodes",
                                              "final_checkpoint")}))

@@ -15,9 +15,10 @@ from p4.prototypes.kinematic_handoff.pooling import (ARMS, LSEEncoder, MaxPoolPo
 from p4.prototypes.kinematic_handoff.varying import encode_varying
 from test_kinematic_pooling import ACT, CONFIG, OBS, build, frames
 
-NEW = ["smax", "lse", "pma", "sgmax", "ts"]
+NEW = ["smax", "lse", "pma", "sgmax", "ts", "group"]
 D = CONFIG["embed_dim"]
-EXTRA = {"smax": 0, "lse": D, "pma": 5 * D + D + 2 * (D * D + D), "sgmax": 5 * D + D + D * D + D, "ts": 0}
+EXTRA = {"smax": 0, "lse": D, "pma": 5 * D + D + 2 * (D * D + D), "sgmax": 5 * D + D + D * D + D, "ts": 0,
+         "group": 5 * D + D + D * D + D}
 REPO = Path(__file__).resolve().parents[1]
 
 
@@ -98,7 +99,7 @@ def test_extra_parameters_at_formal_size():
         policy = ARMS[name](OBS, ACT, lambda _: 1e-3, policy_config=dict(config))
         counts[name] = sum(p.numel() for p in policy.parameters())
     assert {k: counts[k] - counts["mean"] for k in NEW} == {"smax": 0, "lse": 128, "pma": 33792, "sgmax": 17280,
-                                                             "ts": 0}
+                                                             "ts": 0, "group": 17280}
 
 
 @pytest.mark.parametrize("name", NEW)
@@ -142,7 +143,7 @@ def test_gradient_reaches_every_module(name, path):
     (values.sum() + log_prob.sum()).backward()
     groups = [list(m.parameters()) for m in (encoder.embedding, encoder.spatial_encoder, encoder.temporal_encoder,
                                              encoder.output_layer)]
-    groups += [[p] for n, p in encoder.named_parameters() if n.startswith(("lse_", "pma", "sgmax"))]
+    groups += [[p] for n, p in encoder.named_parameters() if n.startswith(("lse_", "pma", "sgmax", "group"))]
     for grads in ([p.grad for p in g] for g in groups):
         assert all(g is not None and torch.isfinite(g).all() for g in grads)
         assert any(g.abs().sum() > 0 for g in grads)
@@ -284,3 +285,79 @@ def test_sgmax_ignores_features_of_people_with_zero_gate():
         out = encoder.pool(features, mask, robot)
         torch.testing.assert_close(encoder.pool(changed, mask, robot), out, atol=0, rtol=0)
         torch.testing.assert_close(encoder.pool(features, mask & (alpha > 0), robot), out, atol=0, rtol=0)
+
+
+def test_group_train_and_eval_modes_agree_without_dropout():
+    torch.manual_seed(3)
+    policy = ARMS["group"](OBS, ACT, lambda _: 1e-3, policy_config=dict(CONFIG, dropout=0.))
+    encoder = policy.features_extractor
+    fixed, padded = frames()
+    with torch.no_grad():
+        outs = []
+        for training in (True, False):  # grouping and merge use no randomness and no mode switch
+            policy.set_training_mode(training)
+            outs.append((encoder(fixed), masked(encoder)(padded.reshape(3, -1))))
+    for x, y in zip(*outs):  # not bitwise: eval mode takes torch's attention fast path (mother differs by ~2e-7 too)
+        torch.testing.assert_close(x, y, atol=1e-5, rtol=1e-5)
+
+
+def test_group_output_is_invariant_to_slot_order():
+    encoder = build(ARMS["group"]).eval().features_extractor
+    fixed, padded = frames()
+    people = fixed.reshape(3, 4, 33)[..., 8:].reshape(3, 4, 5, 5)
+    order = torch.tensor([3, 0, 4, 2, 1])
+    shuffled = fixed.reshape(3, 4, 33).clone()
+    shuffled[..., 8:] = people[:, :, order].reshape(3, 4, 25)
+    slots = torch.tensor([7, 0, 13, 2, 19])  # the five people moved to other of the 20 slots, junk elsewhere
+    moved = padded.clone()
+    moved[..., 8:8 + 100] = 50 * torch.randn(3, 4, 100)
+    view = moved[..., 8:8 + 100].reshape(3, 4, 20, 5)
+    view[:, :, slots] = people
+    moved[..., 8:8 + 100] = view.reshape(3, 4, 100)
+    moved[..., -20:] = 0
+    moved[..., -20 + slots] = 1
+    with torch.no_grad():
+        expected = encoder(fixed)
+        torch.testing.assert_close(encoder(shuffled.reshape(3, -1)), expected, atol=1e-5, rtol=1e-5)
+        torch.testing.assert_close(encode_varying(encoder, moved.reshape(3, -1), 20), expected, atol=1e-5, rtol=1e-5)
+
+
+def test_group_spatial_attention_stays_inside_groups():
+    encoder = build(ARMS["group"]).eval().features_extractor
+    fixed, _ = frames()
+    seen = []
+    encoder.spatial_encoder.register_forward_hook(lambda m, i, o: seen.append(o.reshape(3, 4, 5, -1)))
+    distance = encoder._reshape_obs_fixed_human(fixed)[:, -1, :, 0]
+    order = distance.argsort(dim=1)
+    changed = fixed.reshape(3, 4, 33).clone()
+    for row in range(3):  # velocity of the farthest person (its own group of one) changes, distances do not
+        far = int(order[row, -1])
+        changed[row, :, 8 + 5 * far + 2:8 + 5 * far + 4] += 3.
+    with torch.no_grad():
+        encoder(fixed), encoder(changed.reshape(3, -1))
+    for row in range(3):
+        rest = order[row, :4]
+        torch.testing.assert_close(seen[1][row][:, rest], seen[0][row][:, rest], atol=0, rtol=0)
+        assert not torch.allclose(seen[1][row][:, order[row, -1]], seen[0][row][:, order[row, -1]])
+    pair = order[:, :2]  # the two nearest form one group: changing the nearest changes the second
+    changed = fixed.reshape(3, 4, 33).clone()
+    for row in range(3):
+        near = int(pair[row, 0])
+        changed[row, :, 8 + 5 * near + 2:8 + 5 * near + 4] += 3.
+    seen.clear()
+    with torch.no_grad():
+        encoder(fixed), encoder(changed.reshape(3, -1))
+    for row in range(3):
+        assert not torch.allclose(seen[1][row][:, pair[row, 1]], seen[0][row][:, pair[row, 1]])
+        torch.testing.assert_close(seen[1][row][:, order[row, 2:]], seen[0][row][:, order[row, 2:]], atol=0, rtol=0)
+
+
+def test_group_merge_parameters_get_gradient_from_five_people():
+    policy = build(ARMS["group"])
+    fixed, _ = frames()
+    values, log_prob, _ = policy.evaluate_actions(fixed, torch.zeros(3, 2))
+    (values.sum() + log_prob.sum()).backward()
+    qw, qb, kw, kb = (p.grad for p in policy.features_extractor.group)
+    assert all(g.abs().sum() > 0 for g in (qw, qb, kw))
+    # softmax is shift invariant: bk adds bk.q to every group's logit, so its gradient is zero up to rounding
+    assert kb.abs().max() < 1e-6 * kw.abs().max()

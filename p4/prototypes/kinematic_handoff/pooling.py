@@ -179,6 +179,63 @@ class SparseGatedMaxEncoder(PooledEncoder):
         return masked_max(gate.unsqueeze(-1) * features, mask & (alpha > 0))
 
 
+class GroupLocalEncoder(SpatialTemporalEncoder):
+    """Direction G: local groups replace the spatial block over everyone plus the mean over people.
+
+    The people valid in the last frame are sorted by their last-frame distance to the robot and cut into groups
+    of group_size (5 -> 2, 2, 1); every frame uses that partition. Spatial attention is block diagonal (a person
+    attends only to the members of its group present in that frame), each group's token is the masked mean of
+    its members, and a robot-state query (softmax over the frame's nonempty groups, no value map) merges the
+    group tokens into the frame vector fed to the unchanged temporal block. Deterministic, no random draws.
+    """
+    pooling = "group"
+    group_size = 2
+
+    def __init__(self, observation_space, **kwargs):
+        super().__init__(observation_space, **kwargs)
+        d = self.embedding.out_features
+        with torch.random.fork_rng():  # own draws, as in RobotQueryEncoder: every mother parameter is unchanged
+            torch.manual_seed(torch.initial_seed() + 1)
+            layers = nn.Linear(self.polar_robot_state_dims, d), nn.Linear(d, d)
+        self.group = nn.ParameterList([nn.Parameter(t.detach().clone()) for m in layers for t in (m.weight, m.bias)])
+
+    def forward_fixed_human(self, obs):
+        obs = self._reshape_obs_fixed_human(obs)
+        everyone = torch.ones(obs.shape[:3], dtype=torch.bool, device=obs.device)
+        return self.group_encode(self.embedding(obs), everyone, obs[..., 0], obs[:, :, 0, -self.polar_robot_state_dims :])
+
+    def forward_varying_humans(self, obs):
+        raise NotImplementedError("Use varying.encode_varying for masked observations")
+
+    def group_encode(self, embedded, mask, distance, robot):
+        """embedded (b, n, h, d); mask (b, n, h) bool, True = valid; distance (b, n, h) polar distance to the robot;
+        robot (b, n, 5) per-frame polar robot state. Slots are treated as the same person across frames."""
+        b, n, h, d = embedded.shape
+        now = mask[:, -1]
+        # rank of each slot by last-frame distance; slots absent in the last frame rank after everyone present
+        rank = distance[:, -1].masked_fill(~now, float("inf")).argsort(dim=1, stable=True).argsort(dim=1)
+        group = rank // self.group_size  # (b, h)
+        member = mask & now.unsqueeze(1)  # (b, n, h)
+        allowed = (group.unsqueeze(2) == group.unsqueeze(1)).unsqueeze(1) & member.unsqueeze(3) & member.unsqueeze(2)
+        blocked = ~(allowed | torch.eye(h, dtype=torch.bool, device=embedded.device))  # self kept: no all-masked row
+        blocked = blocked.reshape(b * n, h, h).repeat_interleave(self.num_heads, dim=0)
+        spatial = self.spatial_encoder(embedded.reshape(b * n, h, d), attn_mask=blocked).view(b, n, h, d)
+        assign = F.one_hot(group, -(-h // self.group_size)).bool().unsqueeze(1) & member.unsqueeze(-1)  # (b, n, h, G)
+        assign = assign.to(spatial.dtype)
+        count = assign.sum(dim=2)  # (b, n, G)
+        tokens = assign.transpose(2, 3) @ spatial / count.clamp(min=1).unsqueeze(-1)  # (b, n, G, d)
+        qw, qb, kw, kb = self.group
+        query = F.linear(robot, qw, qb)
+        logits = (F.linear(tokens, kw, kb) @ query.unsqueeze(-1)).squeeze(-1) / math.sqrt(d)
+        valid = count > 0
+        # empty frames get finite logits so softmax stays NaN-free; their weights are then zeroed
+        logits = torch.where(valid.any(dim=-1, keepdim=True), logits.masked_fill(~valid, float("-inf")), 0.)
+        pooled = ((torch.softmax(logits, dim=-1) * valid).unsqueeze(-1) * tokens).sum(dim=2)  # (b, n, d)
+        causal = torch.triu(torch.ones((n, n), device=embedded.device), diagonal=1).bool()
+        temporal = self.temporal_encoder(self.positional_encoding(pooled), attn_mask=causal)[:, -1, :]
+        return self.output_layer(torch.cat([temporal, robot[:, -1]], dim=-1))
+
+
 class TimeFirstEncoder(SpatialTemporalEncoder):
     """Order ts: the temporal block runs over each person's own n_past tokens, then spatial attention over
     the people of the last frame and masked mean pooling. Same modules, shapes and parameters as the mother."""
@@ -264,6 +321,10 @@ class SparseGatedMaxPolicy(EncoderPolicy):
     encoder_class = SparseGatedMaxEncoder
 
 
+class GroupLocalPolicy(EncoderPolicy):
+    encoder_class = GroupLocalEncoder
+
+
 class TimeFirstPolicy(EncoderPolicy):
     encoder_class = TimeFirstEncoder
 
@@ -273,7 +334,7 @@ class EgoPolicy(EncoderPolicy):
 
 
 POLICIES = {"mean": KinematicRLPolicy, "max": MaxPoolPolicy, "smax": SignedMaxPolicy, "lse": LSEPolicy,
-            "pma": RobotQueryPolicy, "sgmax": SparseGatedMaxPolicy}
+            "pma": RobotQueryPolicy, "sgmax": SparseGatedMaxPolicy, "group": GroupLocalPolicy}
 ARMS = {**POLICIES, "ts": TimeFirstPolicy, "ego": EgoPolicy}
 
 
