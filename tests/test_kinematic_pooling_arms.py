@@ -15,10 +15,10 @@ from p4.prototypes.kinematic_handoff.pooling import (ARMS, LSEEncoder, MaxPoolPo
 from p4.prototypes.kinematic_handoff.varying import encode_varying
 from test_kinematic_pooling import ACT, CONFIG, OBS, build, frames
 
-NEW = ["smax", "lse", "pma", "sgmax", "ts", "group", "tsmax"]
+NEW = ["smax", "lse", "pma", "sgmax", "ts", "group", "tsmax", "tssmax"]
 D = CONFIG["embed_dim"]
 EXTRA = {"smax": 0, "lse": D, "pma": 5 * D + D + 2 * (D * D + D), "sgmax": 5 * D + D + D * D + D, "ts": 0,
-         "group": 5 * D + D + D * D, "tsmax": 0}
+         "group": 5 * D + D + D * D, "tsmax": 0, "tssmax": 0}
 REPO = Path(__file__).resolve().parents[1]
 
 
@@ -99,7 +99,8 @@ def test_extra_parameters_at_formal_size():
         policy = ARMS[name](OBS, ACT, lambda _: 1e-3, policy_config=dict(config))
         counts[name] = sum(p.numel() for p in policy.parameters())
     assert {k: counts[k] - counts["mean"] for k in NEW} == {"smax": 0, "lse": 128, "pma": 33792, "sgmax": 17280,
-                                                             "ts": 0, "group": 17152, "tsmax": 0}
+                                                             "ts": 0, "group": 17152, "tsmax": 0,
+                                                             "tssmax": 0}
 
 
 @pytest.mark.parametrize("name", NEW)
@@ -239,10 +240,10 @@ def test_sparsemax_is_a_sparse_distribution_over_valid_slots():
     assert torch.isfinite(logits.grad).all()
 
 
-def test_order_ts_takes_mean_or_max_pooling():
-    assert arm_name("mean", "ts") == "ts" and arm_name("max", "ts") == "tsmax" and arm_name("lse") == "lse"
+def test_order_ts_takes_mean_max_or_smax_pooling():
+    assert arm_name("mean", "ts") == "ts" and arm_name("max", "ts") == "tsmax" and arm_name("smax", "ts") == "tssmax" and arm_name("lse") == "lse"
     assert arm_name("max") == "max" and arm_name("mean") == "mean"
-    for pooling in ("smax", "lse", "pma", "sgmax", "group"):
+    for pooling in ("lse", "pma", "sgmax", "group"):
         with pytest.raises(ValueError):
             arm_name(pooling, "ts")
     with pytest.raises(ValueError):

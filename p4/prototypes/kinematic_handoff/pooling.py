@@ -293,6 +293,16 @@ class TimeFirstMaxEncoder(TimeFirstEncoder):
         return spatial.max(dim=1).values if now is None else masked_max(spatial, now)
 
 
+class TimeFirstSignedMaxEncoder(TimeFirstEncoder):
+    """Arm tssmax: ts with the smax arm's signed max over the people in place of the mean (the per-channel value of
+    the person with the largest |value|, sign kept). Masked people never enter; a last frame with nobody pools to 0."""
+    pooling = "smax"
+
+    def pool_people(self, spatial, now):
+        return signed_max(spatial, torch.ones(spatial.shape[:2], dtype=torch.bool, device=spatial.device)
+                          if now is None else now)
+
+
 class EgoEncoder(SpatialTemporalEncoder):
     """Representation ego: same modules, pooling and order as the mother; only the token re-expresses the frame
     in the robot's own frame. Human velocity becomes velocity relative to the robot, v_h - v (cos th, sin th), so
@@ -350,13 +360,20 @@ class TimeFirstMaxPolicy(EncoderPolicy):
     encoder_class = TimeFirstMaxEncoder
 
 
+class TimeFirstSignedMaxPolicy(EncoderPolicy):
+    encoder_class = TimeFirstSignedMaxEncoder
+
+
 class EgoPolicy(EncoderPolicy):
     encoder_class = EgoEncoder
 
 
 POLICIES = {"mean": KinematicRLPolicy, "max": MaxPoolPolicy, "smax": SignedMaxPolicy, "lse": LSEPolicy,
             "pma": RobotQueryPolicy, "sgmax": SparseGatedMaxPolicy, "group": GroupLocalPolicy}
-ARMS = {**POLICIES, "ts": TimeFirstPolicy, "tsmax": TimeFirstMaxPolicy, "ego": EgoPolicy}
+ARMS = {**POLICIES, "ts": TimeFirstPolicy, "tsmax": TimeFirstMaxPolicy, "tssmax": TimeFirstSignedMaxPolicy, "ego": EgoPolicy}
+
+
+TS_ARMS = {"mean": "ts", "max": "tsmax", "smax": "tssmax"}
 
 
 def pooling_of(encoder):
@@ -375,19 +392,19 @@ def arm_of(encoder):
     if repr_of(encoder) == "ego":
         return "ego"
     if order_of(encoder) == "ts":
-        return "tsmax" if pooling_of(encoder) == "max" else "ts"
+        return TS_ARMS[pooling_of(encoder)]
     return pooling_of(encoder)
 
 
 def arm_name(pooling, order="st", repr="world"):
-    if order == "ts" and pooling not in ("mean", "max"):
-        raise ValueError("--order ts takes mean (arm ts) or max (arm tsmax) pooling")
+    if order == "ts" and pooling not in TS_ARMS:
+        raise ValueError("--order ts takes mean (arm ts), max (arm tsmax) or smax (arm tssmax) pooling")
     if repr == "ego":
         if (pooling, order) != ("mean", "st"):
             raise ValueError("--repr ego keeps mean pooling and order st")
         return "ego"
     if order == "ts":
-        return "tsmax" if pooling == "max" else "ts"
+        return TS_ARMS[pooling]
     return pooling
 
 
