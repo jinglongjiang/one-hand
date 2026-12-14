@@ -10,7 +10,7 @@ import pytest
 
 from crowd_sim.crowd_sim import CrowdSim
 from p4.prototypes.kinematic_handoff.diagnostic import NATIVE
-from p4.prototypes.kinematic_handoff.env import ConvergeStartCrowdSim, make_train_env
+from p4.prototypes.kinematic_handoff.env import ARRIVAL_SCALE, ConvergeStartCrowdSim, make_train_env
 from p4.prototypes.kinematic_handoff.run import yaml_file
 from p4.prototypes.kinematic_handoff.six_scenes import FrozenSceneCrowdSim
 
@@ -70,7 +70,7 @@ def test_even_cases_are_bitwise_99ff993_and_odd_cases_converge(old_env):
         assert not np.allclose(state_new[1:], state_old[1:])
         px, py, arrival = point
         assert px == 0. and -2 <= py <= 2
-        exact = 10 / 3 + (py + 4 - 5 / 3)  # from rest at a_max = 0.3 to v_max = 1, then cruise
+        exact = ARRIVAL_SCALE * (10 / 3 + (py + 4 - 5 / 3))  # from rest at a_max = 0.3 to v_max = 1, then cruise
         assert 0.8 * exact <= arrival <= 1.2 * exact
         humans = state_new[1:]
         start, goal = humans[:, :2], humans[:, 2:4]

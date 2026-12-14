@@ -18,7 +18,7 @@ from test_kinematic_pooling import ACT, CONFIG, OBS, build, frames
 NEW = ["smax", "lse", "pma", "sgmax", "ts", "group"]
 D = CONFIG["embed_dim"]
 EXTRA = {"smax": 0, "lse": D, "pma": 5 * D + D + 2 * (D * D + D), "sgmax": 5 * D + D + D * D + D, "ts": 0,
-         "group": 5 * D + D + D * D + D}
+         "group": 5 * D + D + D * D}
 REPO = Path(__file__).resolve().parents[1]
 
 
@@ -99,7 +99,7 @@ def test_extra_parameters_at_formal_size():
         policy = ARMS[name](OBS, ACT, lambda _: 1e-3, policy_config=dict(config))
         counts[name] = sum(p.numel() for p in policy.parameters())
     assert {k: counts[k] - counts["mean"] for k in NEW} == {"smax": 0, "lse": 128, "pma": 33792, "sgmax": 17280,
-                                                             "ts": 0, "group": 17280}
+                                                             "ts": 0, "group": 17152}
 
 
 @pytest.mark.parametrize("name", NEW)
@@ -357,7 +357,5 @@ def test_group_merge_parameters_get_gradient_from_five_people():
     fixed, _ = frames()
     values, log_prob, _ = policy.evaluate_actions(fixed, torch.zeros(3, 2))
     (values.sum() + log_prob.sum()).backward()
-    qw, qb, kw, kb = (p.grad for p in policy.features_extractor.group)
-    assert all(g.abs().sum() > 0 for g in (qw, qb, kw))
-    # softmax is shift invariant: bk adds bk.q to every group's logit, so its gradient is zero up to rounding
-    assert kb.abs().max() < 1e-6 * kw.abs().max()
+    assert len(policy.features_extractor.group) == 3  # Wq, bq, Wk: no key bias
+    assert all(p.grad.abs().sum() > 0 for p in policy.features_extractor.group)

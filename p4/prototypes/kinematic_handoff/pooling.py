@@ -196,8 +196,9 @@ class GroupLocalEncoder(SpatialTemporalEncoder):
         d = self.embedding.out_features
         with torch.random.fork_rng():  # own draws, as in RobotQueryEncoder: every mother parameter is unchanged
             torch.manual_seed(torch.initial_seed() + 1)
-            layers = nn.Linear(self.polar_robot_state_dims, d), nn.Linear(d, d)
-        self.group = nn.ParameterList([nn.Parameter(t.detach().clone()) for m in layers for t in (m.weight, m.bias)])
+            query, key = nn.Linear(self.polar_robot_state_dims, d), nn.Linear(d, d, bias=False)
+        # no key bias: it adds the same bk.q to every group's logit, and softmax ignores that shift
+        self.group = nn.ParameterList([nn.Parameter(t.detach().clone()) for t in (query.weight, query.bias, key.weight)])
 
     def forward_fixed_human(self, obs):
         obs = self._reshape_obs_fixed_human(obs)
@@ -224,9 +225,9 @@ class GroupLocalEncoder(SpatialTemporalEncoder):
         assign = assign.to(spatial.dtype)
         count = assign.sum(dim=2)  # (b, n, G)
         tokens = assign.transpose(2, 3) @ spatial / count.clamp(min=1).unsqueeze(-1)  # (b, n, G, d)
-        qw, qb, kw, kb = self.group
+        qw, qb, kw = self.group
         query = F.linear(robot, qw, qb)
-        logits = (F.linear(tokens, kw, kb) @ query.unsqueeze(-1)).squeeze(-1) / math.sqrt(d)
+        logits = (F.linear(tokens, kw) @ query.unsqueeze(-1)).squeeze(-1) / math.sqrt(d)
         valid = count > 0
         # empty frames get finite logits so softmax stays NaN-free; their weights are then zeroed
         logits = torch.where(valid.any(dim=-1, keepdim=True), logits.masked_fill(~valid, float("-inf")), 0.)

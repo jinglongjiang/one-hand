@@ -22,10 +22,15 @@ class CircleTrainingReset(gym.Wrapper):
         return self.env.reset(seed=seed, options=options)
 
 
+# The iLQR expert reached P after a median 1.63x the from-rest kinematic time (G smoke, 50 converge episodes of the
+# s101 IL stream, p0/G/expert_converge_stats.json); T is calibrated by this constant.
+ARRIVAL_SCALE = 1.6
+
+
 class ConvergeStartCrowdSim(CrowdSim):
     """Direction G training start: even train cases are the native circle crossing (same draws, same scene);
     odd cases are a converging start. P = (0, y), y ~ U(-2, 2), lies on the robot's fixed (0,-4)->(0,4) path;
-    T estimates the robot's arrival at P from rest (a_max, then v_max), scaled by U(0.8, 1.2); each person
+    T estimates the robot's arrival at P from rest (a_max, then v_max) times ARRIVAL_SCALE, scaled by U(0.8, 1.2); each person
     starts on the circle of radius v_pref*T (clipped to [2, 6] m) around P at a random angle, with the native
     minimum separation test, and walks to the diametrically opposite point through P. Humans stay native ORCA.
     """
@@ -38,7 +43,7 @@ class ConvergeStartCrowdSim(CrowdSim):
         d = py - self.robot.py
         v, a = self.robot.v_max, self.robot.a_max
         arrival = np.sqrt(2 * d / a) if d <= v * v / (2 * a) else v / a + (d - v * v / (2 * a)) / v
-        arrival *= np.random.uniform(0.8, 1.2)
+        arrival *= ARRIVAL_SCALE * np.random.uniform(0.8, 1.2)
         self.converge_point = (0., py, arrival)
         self.humans = []
         for _ in range(human_num):
