@@ -17,3 +17,40 @@ def test_temporal_and_empty_people():
     data[:, :, 8:].reshape(3, 4, 5, 5)[:, :, :, :2] = -1000
     assert torch.isfinite(sarl(data.flatten(1))).all()
     assert torch.isfinite(dsrnn(data.flatten(1))).all()
+
+
+def test_pss_sorting_and_finite():
+    from p4.prototypes.kinematic_handoff.opponents import PSSEncoder
+    kwargs = dict(observation_space=Box(-np.inf, np.inf, shape=(132,), dtype=np.float32),
+                  embed_dim=128, robot_state_dims=8, human_state_dims=5, max_human_num=5,
+                  n_past=4, num_heads=2, features_dim=128, handle_pad_obs=False)
+    encoder = PSSEncoder(**kwargs)
+    robot = torch.zeros(2, 8); robot[:, 5] = 4
+    humans = torch.randn(2, 5, 5)
+    output = encoder.encode_raw(robot, humans)
+    assert torch.isfinite(output).all()
+    assert torch.allclose(output, encoder.encode_raw(robot, humans[:, [3, 1, 0, 4, 2]]), atol=1e-6)
+
+
+def test_pss_reward_added_and_reset():
+    import gymnasium as gym
+    from types import SimpleNamespace
+    from p4.prototypes.kinematic_handoff.opponents import add_pss_shaping
+    class Env(gym.Env):
+        def __init__(self):
+            self.robot = SimpleNamespace(px=0., py=0., gx=4., gy=0.)
+            self.humans = []
+        def reset(self, **kwargs):
+            self.robot.px = 0.
+            return 0, {}
+        def step(self, action):
+            self.robot.px += .1
+            return 0, 3., False, False, {}
+    vec = SimpleNamespace(envs=[Env()])
+    wrapped = add_pss_shaping(vec, 100).envs[0]
+    wrapped.reset()
+    assert wrapped.step(0)[1] == 3.
+    _, reward, _, _, info = wrapped.step(0)
+    assert np.isclose(reward, 3. + 2. * info['pss_shaping']) and info['pss_shaping'] > 0
+    wrapped.reset()
+    assert wrapped.step(0)[1] == 3.

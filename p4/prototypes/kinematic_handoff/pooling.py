@@ -414,6 +414,6 @@ def use_pooling(name, order="st", repr="world"):
 
 
 # Competitors share the existing IL/PPO entry without changing existing policy branches.
-from .opponents import SARLPolicy, DSRNNPolicy
-POLICIES.update(sarl=SARLPolicy, dsrnn=DSRNNPolicy)
-ARMS.update(sarl=SARLPolicy, dsrnn=DSRNNPolicy)
+from .opponents import SARLPolicy, DSRNNPolicy, PSSPolicy
+POLICIES.update(sarl=SARLPolicy, dsrnn=DSRNNPolicy, pss=PSSPolicy)
+ARMS.update(sarl=SARLPolicy, dsrnn=DSRNNPolicy, pss=PSSPolicy)

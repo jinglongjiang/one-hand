@@ -74,3 +74,85 @@ class SARLPolicy(OpponentPolicy):
 
 class DSRNNPolicy(OpponentPolicy):
     encoder_class = DSRNNEncoder
+
+
+class PSSEncoder(OpponentEncoder):
+    pooling = 'pss'
+    def make_network(self, d, features_dim):
+        self.net = nn.Sequential(nn.Linear(39, 512), nn.ReLU(), nn.Linear(512, 512), nn.ReLU(),
+                                 nn.Linear(512, features_dim), nn.ReLU())
+
+    def forward(self, obs):
+        frame = obs.reshape(obs.shape[0], self.n_past, -1)[:, -1]
+        robot, people = frame[:, :8], frame[:, 8:].reshape(obs.shape[0], self.max_human_num, 5)
+        return self.encode_raw(robot, people)
+
+    def encode_raw(self, robot, people, valid=None):
+        pos = people[..., :2] - robot[:, None, :2]
+        velocity = torch.stack((robot[:, 3] * torch.cos(robot[:, 2]), robot[:, 3] * torch.sin(robot[:, 2])), -1)
+        relvel = people[..., 2:4] - velocity[:, None, :]
+        dist = torch.linalg.vector_norm(pos, dim=-1)
+        if valid is None:
+            valid = dist < 100
+        ranked = dist.masked_fill(~valid, float('inf')).argsort(dim=1)
+        # Always five nearest slots, even when more people are visible at evaluation.
+        idx = ranked[:, :5]
+        slot_pos = pos.gather(1, idx.unsqueeze(-1).expand(-1, -1, 2)).clamp(-10, 10)
+        slot_vel = relvel.gather(1, idx.unsqueeze(-1).expand(-1, -1, 2)).clamp(-5, 5)
+        slot_valid = valid.gather(1, idx)
+        slots = torch.cat((torch.where(slot_valid.unsqueeze(-1), slot_pos, 10.),
+                           torch.where(slot_valid.unsqueeze(-1), slot_vel, 0.)), -1).flatten(1)
+        goal = robot[:, 5:7] - robot[:, :2]
+        gd = torch.linalg.vector_norm(goal, dim=-1, keepdim=True)
+        ego = torch.cat((velocity, robot[:, :2], goal / gd.clamp(min=1e-6), gd), -1)
+        force = (-pos / dist.clamp(min=1e-6).unsqueeze(-1) *
+                 (2 * torch.exp(((0.3-dist)/0.5).clamp(-50, 50)) * (valid & (dist < 2) & (dist > 1e-6))).unsqueeze(-1)).sum(1)
+        force_norm = torch.linalg.vector_norm(force, dim=-1)
+        speed = torch.linalg.vector_norm(velocity, dim=-1)
+        align = (force * velocity).sum(-1) / (force_norm * speed).clamp(min=1e-6)
+        nearest = dist.masked_fill(~valid, float('inf')).sort(dim=1).values[:, :3]
+        nearest = torch.where(torch.isfinite(nearest), nearest, 10.)
+        inv = (1 / (nearest + .1)).clamp(0, 10)
+        counts = torch.stack([((dist < radius) & valid).sum(-1) / 24 for radius in (.3, .5, 1.)], -1).clamp(0, 1)
+        near = (dist < 1.5) & valid
+        mean_vel = ((relvel * near.unsqueeze(-1)).sum(1) / near.sum(1, keepdim=True).clamp(min=1)).clamp(-5, 5)
+        stats = torch.cat((torch.log1p(force_norm).clamp(0,10)[:,None], align.clamp(-1,1)[:,None],
+                           inv[:, :1], inv, counts, (valid.sum(1,keepdim=True)/24).clamp(0,1), mean_vel), -1)
+        return self.net(torch.cat((ego, slots, stats), -1))
+
+
+class PSSPolicy(OpponentPolicy):
+    encoder_class = PSSEncoder
+
+
+def pss_phi(raw):
+    import numpy as np
+    robot = raw.robot
+    dist = np.array([np.hypot(h.px-robot.px, h.py-robot.py) for h in raw.humans])
+    intimate = np.sum(5. * np.exp(np.clip((.3-dist[dist < .3])/.1, -50, 50)))
+    personal = np.sum(2. * (.5-dist[(dist >= .3) & (dist < .5)]))
+    scale = 1. / max(1., float(np.sum(dist < 1.)) / 3.)
+    return -1.5*np.hypot(robot.px-robot.gx, robot.py-robot.gy) - scale*(8.*intimate + 1.2*personal)
+
+
+def add_pss_shaping(venv, budget):
+    import gymnasium as gym
+    import numpy as np
+    clock = [0]
+    class Shape(gym.Wrapper):
+        def reset(self, **kwargs):
+            obs, info = self.env.reset(**kwargs)
+            self.previous = None
+            return obs, info
+        def step(self, action):
+            obs, reward, terminated, truncated, info = self.env.step(action)
+            phi = pss_phi(self.unwrapped)
+            extra = 0. if self.previous is None or terminated or truncated else float(np.clip(.99*phi-self.previous, -5, 5))
+            self.previous = phi
+            clock[0] += 1
+            progress = min(1., clock[0] / budget)
+            beta = 2. - min(1., max(0., (progress-.6)/.4))
+            info['pss_extrinsic'], info['pss_shaping'], info['pss_beta'] = float(reward), extra, beta
+            return obs, float(reward) + beta*extra, terminated, truncated, info
+    venv.envs = [Shape(env) for env in venv.envs]
+    return venv
