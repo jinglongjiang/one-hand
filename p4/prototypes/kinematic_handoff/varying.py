@@ -24,6 +24,33 @@ class VisibleHumanMask(gym.ObservationWrapper):
         return np.concatenate((observation, mask))
 
 
+def keep_nearest(obs, masks, distance, k, width):
+    """Test-time truncation: only the k sensor-visible people nearest the robot now stay visible, in every stacked frame.
+
+    obs is one stacked observation (frames of robot, width*5 packed humans, width mask); masks[f] is the population
+    sensor mask of stacked frame f (its packed slot s is person flatnonzero(masks[f])[s]); distance is each person's
+    current distance to the robot. Every frame is re-packed as the simulator packs a frame where everyone else is
+    unseen (kept people in index order, -100 position pad, VisibleHumanMask prefix mask), so a kept person holds the
+    same slot across frames whenever the population's visibility does not change. Returns (obs, None) untouched if
+    nobody is dropped, else (truncated copy, people kept in the last frame).
+    """
+    now = np.flatnonzero(masks[-1])
+    keep = np.zeros(len(distance), bool)
+    keep[now[np.argsort(distance[now], kind="stable")[:k]]] = True
+    if all(keep[m].all() for m in masks):
+        return obs, None
+    frames = obs.reshape(len(masks), -1).copy()
+    for f, m in zip(frames, masks):
+        people, mask = f[-6 * width:-width].reshape(width, 5), f[-width:]
+        kept = people[:np.count_nonzero(m)][keep[m]]
+        people[:] = 0
+        people[:, :2] = -1e2  # CrowdSim._get_obs_and_mask pad_value
+        people[:len(kept)] = kept
+        mask[:] = 0
+        mask[:len(kept)] = 1
+    return frames.reshape(obs.shape), len(kept)
+
+
 def original_polar(encoder, robot, humans):
     """Restore the W4 mother transform without changing the W7 ablation."""
     if repr_of(encoder) == "ego":  # p4 direction D (pooling.EgoEncoder): its own transform is the whole token

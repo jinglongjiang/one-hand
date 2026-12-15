@@ -19,7 +19,7 @@ from crowd_sim.wrappers.obswrapper import PastObsStackingWrapper
 from p4.evaluation import SCENES
 from .run import yaml_file, controller, NATIVE
 from .six_scenes import FrozenSceneCrowdSim, sha256
-from .varying import VisibleHumanMask, encode_varying
+from .varying import VisibleHumanMask, encode_varying, keep_nearest
 from .pooling import ARMS, arm_of, order_of, pooling_of, repr_of
 
 T, H, HF, GAMMA = 100, 20, 109, 0.99
@@ -41,7 +41,7 @@ def first_collision(robot, action, humans, dt, v_max=1.0, w_max=np.pi):
 
 
 class Learned:
-    def __init__(self, checkpoint, expected, arm=None):
+    def __init__(self, checkpoint, expected, arm=None, nearest_k=None):
         from stable_baselines3 import PPO
         if sha256(checkpoint) != expected:
             raise ValueError('Checkpoint hash does not match')
@@ -56,20 +56,28 @@ class Learned:
         print(f'pooling: {pooling_of(enc)} order: {order_of(enc)} repr: {repr_of(enc)} ({type(enc).__name__})', flush=True)
         self.weights = None
         enc.spatial_encoder.attention.register_forward_hook(lambda m, i, o: setattr(self, 'weights', o[1]))
-        self.sha = expected
+        self.sha, self.nearest_k = expected, nearest_k
 
     def reset(self, raw):
         pass
 
     def act(self, obs, raw):
+        kept = None
+        if self.nearest_k is not None:
+            s, n, r = raw.sensor_mask, self.policy.features_extractor.n_past, raw.robot
+            # PastObsStackingWrapper fills its buffer with the reset frame, so stacked frame j is sensor frame len-n+j >= 0
+            masks = [s[max(0, len(s) - n + j)] for j in range(n)]
+            distance = np.array([np.hypot(h.px - r.px, h.py - r.py) for h in raw.humans])
+            obs, kept = keep_nearest(obs, masks, distance, self.nearest_k, H)
         with torch.no_grad():
             x = torch.as_tensor(obs, dtype=torch.float32).unsqueeze(0)
             action = self.policy._predict(x, deterministic=True).cpu().numpy()[0]
             weights = self.weights  # spatial attention of this forward, (frames, n, n) head-averaged
             value = float(self.policy.predict_values(x)[0, 0])
-        m = len(raw.humans)
+        m = len(raw.humans) if kept is None else kept
         a = weights[-1, :m, :m].numpy()  # padded slots are masked as keys but still issue queries; drop them
-        return action, value, a.mean(0), float(-(a * np.log(np.clip(a, 1e-12, None))).sum(1).mean())
+        # truncated slots are no longer people 0..m-1, so the per-person attention is not recorded
+        return action, value, a.mean(0) if kept is None else None, float(-(a * np.log(np.clip(a, 1e-12, None))).sum(1).mean())
 
 
 class ILQR:
@@ -203,14 +211,17 @@ def main():
     p.add_argument('--cases', required=True, help='start:stop within 0..500')
     p.add_argument('--output', required=True)
     p.add_argument('--arm', choices=sorted(ARMS), help='fail unless the checkpoint encoder is this pooling/order/repr')
+    p.add_argument('--nearest-k', type=int, help='learned policies: encode only the k visible people nearest the robot now')
     a = p.parse_args()
+    if a.nearest_k is not None and (a.nearest_k < 1 or a.policy == 'ilqr' or a.policy.startswith('orca')):
+        raise ValueError('--nearest-k takes k >= 1 and a learned policy')
     sim = yaml_file(NATIVE / 'configs' / 'sim_benchmark.yaml')
     if a.policy == 'ilqr':
         agent = ILQR()
     elif a.policy.startswith('orca'):
         agent = OrcaRobot({'orca05': 0.5, 'orca10': 1.0}[a.policy], sim['Human'])
     else:
-        agent = Learned(a.checkpoint, a.expected_sha256, a.arm)
+        agent = Learned(a.checkpoint, a.expected_sha256, a.arm, a.nearest_k)
     agent.label = a.policy
     torch.set_num_threads(1)
     start, stop = map(int, a.cases.split(':'))
