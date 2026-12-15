@@ -8,6 +8,7 @@ import argparse
 from copy import deepcopy
 import hashlib
 import json
+import re
 from pathlib import Path
 
 import numpy as np
@@ -227,7 +228,14 @@ def main():
     start, stop = map(int, a.cases.split(':'))
     if not 0 <= start < stop <= 500:
         raise ValueError('Cases must lie in test 0..499')
-    scene = next(s for s in SCENES if s[0] == a.scene)
+    scene = next((s for s in SCENES if s[0] == a.scene), None)
+    if scene is None:  # crowd-size family: square_w14_h20's geometry (square_crossing, radius 4, width 14), other head counts
+        m = re.fullmatch(r'square_w14_h([1-9][0-9]*)', a.scene)
+        if m is None:
+            raise ValueError(f'Unknown scene {a.scene}')
+        scene = (a.scene, 'square_crossing', int(m[1]), 4, 14)
+    global H
+    H = max(H, scene[2])  # padded width: 20 as before up to 20 people, else the head count (like h20 at width 20)
     rows = record_scene(agent, a.scene, scene, sim, list(range(start, stop)), Path(a.output))
     print(json.dumps({o: sum(r['outcome'] == o for r in rows) for o in ('ReachGoal', 'Collision', 'Timeout')}))
 
