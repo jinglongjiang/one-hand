@@ -14,20 +14,21 @@ spec = importlib.util.spec_from_file_location('futtok_r2', HERE/'futtok-chain.py
 old = importlib.util.module_from_spec(spec); spec.loader.exec_module(old)
 Q = shlex.quote
 A, OUT, SRC = old.A, old.OUT, HERE.parents[1]
-ROOTS = {'school':'/home/poult/Jasper的文档/paper4/futtok/learn',
-         'local':str(OUT/'work-futlearn'), '4090':'/home/abc/temp/paper4/futtok-r3',
-         'laptop':'/home/jasper/temp/paper4/futtok-learn'}
+ROOTS = {'school':'/home/poult/Jasper的文档/paper4/futtok/learn-4090',
+         'local':str(OUT/'work-futlearn-4090'), '4090':'/root/temp/paper4-futtok',
+         'laptop':'/home/jasper/temp/paper4/futtok-learn-4090'}
 PYS = {'school':old.PYS['school'], 'local':old.PYS['local'],
-       '4090':ROOTS['4090']+'/venv/bin/python', 'laptop':'/home/jasper/temp/paper4/futtok-r3/venv/bin/python'}
-BASE_PY = {'4090':'/root/miniconda3/envs/mamba/bin/python', 'laptop':'/home/jasper/miniconda3/envs/cc310/bin/python'}
+       '4090':'/root/temp/paper4-p0E/venv/bin/python', 'laptop':'/home/jasper/temp/paper4/futtok-r3/venv/bin/python'}
 MAX = {'school':4, 'local':3, '4090':3, 'laptop':2}
 STATE, DONE = A/'futtok-chain-r3-state.json', A/'futtok-DONE-r3.json'
 PIDFILE = A/'futtok-chain-r3.pid'
-HANDOFF = A/'futtok-chain-r3-before-learn.json'
+HANDOFF = A/'futtok-chain-r3-before-4090.json'
 EXISTING = {('futcv',101):2537730,('futcv',102):2537783,('futcv',103):207302,
-            ('histlong',101):2537826,('histlong',102):207333,('histlong',103):2539889}
+            ('histlong',101):2537826,('histlong',102):207333,('histlong',103):2539889,
+            ('futlearn',101):1735660,('futlearn',102):1735917}
 STARTTICKS = {('futcv',101):'113028085',('futcv',102):'113029729',('futcv',103):'52125175',
-              ('histlong',101):'113031420',('histlong',102):'52127361',('histlong',103):'113119269'}
+              ('histlong',101):'113031420',('histlong',102):'52127361',('histlong',103):'113119269',
+              ('futlearn',101):'87535790',('futlearn',102):'87538052'}
 MIGRATION = ['train 31ab2e2dfcf40f5b8f3ba8255fbfac7914dc7743f7cdc49f5ecd38ac42c9203c',
              'square 0f41d44154cabe704dadc065a05e4a06b8000897553d413ab9471a39c8d0a805']
 
@@ -46,8 +47,8 @@ def adopt_jobs(previous):
         if s['ident'][1] != STARTTICKS[key] or item.get('ticks', STARTTICKS[key]) != s['ident'][1]:
             raise RuntimeError('Prior job starttime changed')
         jobs.append(dict(item, ticks=s['ident'][1], adopted=True))
-    if len(jobs) != 6 or len({(j['arm'], j['seed']) for j in jobs}) != 6:
-        raise RuntimeError('Expected six unique existing jobs')
+    if len(jobs) != 8 or len({(j['arm'], j['seed']) for j in jobs}) != 8:
+        raise RuntimeError('Expected eight unique existing jobs')
     return jobs
 
 
@@ -59,26 +60,6 @@ def admit(host):
         if used > (9500 if host == 'local' else 20000): return False
     limit, mem_gib, disk_gib = {'local':(11,6,1), 'school':(11,6,1), '4090':(6.5,8,3.5), 'laptop':(4.5,3.5,1)}[host]
     return load <= limit and mem >= mem_gib*1024*1024 and disk >= disk_gib*1024**3
-
-
-def runtime(host):
-    b, py = ROOTS[host], PYS[host]
-    try:
-        s = call(host, Q(py)+' -c '+Q('import torch,numpy,rvo2,stable_baselines3; print(torch.__version__,numpy.__version__,stable_baselines3.__version__)'))
-        if s == '2.3.1+cpu 1.24.4 2.6.0': return
-    except Exception:
-        pass
-    init = 'set -e; mkdir -p '+Q(b)+'; if test ! -e '+Q(b+'/venv')+'; then '+Q(BASE_PY[host])+' -m venv --without-pip '+Q(b+'/venv')+'; fi'
-    call(host,init)
-    dest=b+'/venv/lib/python3.10/site-packages'
-    source='/home/poult/Jasper的文档/paper4'
-    for directory,exclude in (('jasper_p4','--exclude=torch --exclude=torchgen --exclude=functorch --exclude="torch-*.dist-info"'),
-                              ('W4-kinematic/jasper_w4_kinematic','--exclude=jasper_p4_readonly.pth')):
-        source_dir=source+'/'+directory+'/lib/python3.10/site-packages'
-        command='set -o pipefail; ssh school nice -n 19 tar --exclude=__pycache__ --exclude="*.pyc" '+exclude+' -C '+Q(source_dir)+' -cf - . | ssh '+Q(host)+' nice -n 19 tar -C '+Q(dest)+' -xf -'
-        subprocess.run(['bash','-c',command],check=True,timeout=1800)
-    version=call(host,'CUDA_VISIBLE_DEVICES= PYTHONNOUSERSITE=1 '+Q(py)+' -c '+Q('import torch,numpy,rvo2,stable_baselines3; print(torch.__version__,numpy.__version__,stable_baselines3.__version__)'))
-    if version != '2.3.1+cpu 1.24.4 2.6.0': raise RuntimeError('Runtime version mismatch: '+version)
 
 
 def prepare(host, commit, bundle):
@@ -95,10 +76,11 @@ def prepare(host, commit, bundle):
     if host != 'school':
         while not admit(host):
             time.sleep(15)
-        runtime(host)
+        version=call(host,'CUDA_VISIBLE_DEVICES= PYTHONNOUSERSITE=1 '+Q(PYS[host])+' -c '+Q('import torch,numpy,rvo2,stable_baselines3; print(torch.__version__,numpy.__version__,stable_baselines3.__version__)'))
+        if version != '2.3.1+cpu 1.24.4 2.6.0': raise RuntimeError('Existing runtime mismatch: '+version)
     call(host,'mkdir -p '+Q(b+'/expert')+' '+Q(b+'/jobs')+' '+Q(b+'/runs'))
     subprocess.run(['rsync','-aL','--protect-args',str(bundle),host+':'+b+'/source.bundle'],check=True,timeout=1800)
-    call(host,'set -e; test ! -e '+Q(b+'/src')+'; git clone -q -b futlearn '+Q(b+'/source.bundle')+' '+Q(b+'/src')+"; printf '%s\\n' "+Q(commit)+' > '+Q(b+'/commit'))
+    call(host,'set -e; if test ! -e '+Q(b+'/src')+'; then git clone -q -b futlearn '+Q(b+'/source.bundle')+' '+Q(b+'/src')+'; fi; test "$(git -C '+Q(b+'/src')+' rev-parse HEAD)" = '+Q(commit)+'; test -z "$(git -C '+Q(b+'/src')+' status --porcelain --untracked-files=all)"'+"; printf '%s\\n' "+Q(commit)+' > '+Q(b+'/commit'))
     for seed in (101,102,103):
         for ext in ('npz','pkl'):
             src=old.BASE/'expert'/f's{seed}.{ext}'; dst=b+f'/expert/s{seed}.{ext}'
@@ -119,12 +101,12 @@ def main():
         if subprocess.check_output(['git','status','--porcelain','--untracked-files=all'],cwd=SRC,text=True).strip(): raise RuntimeError('Dirty source')
         commit=subprocess.check_output(['git','rev-parse','HEAD'],cwd=SRC,text=True).strip()
         jobs=adopt_jobs(json.loads(HANDOFF.read_text()))
-        bundle=OUT/'futtok-src-learn.bundle'
+        bundle=OUT/'futtok-src-4090.bundle'
         subprocess.run(['git','bundle','create',str(bundle),'futlearn'],cwd=SRC,check=True,timeout=30)
         prepare('local',commit,bundle); ready.add('local')
-        pool=concurrent.futures.ThreadPoolExecutor(max_workers=2)
-        futures={pool.submit(prepare,h,commit,bundle):h for h in ('school','laptop')}
-        pending=[('futlearn',101),('futlearn',102),('futlearn',103)]
+        pool=concurrent.futures.ThreadPoolExecutor(max_workers=3)
+        futures={pool.submit(prepare,h,commit,bundle):h for h in ('4090','school','laptop')}
+        pending=[('futlearn',103)]
         smoke_ok=False
         while pending:
             for f,h in list(futures.items()):
@@ -135,7 +117,7 @@ def main():
             for j in jobs:
                 s=old.probe(j['host'],j['stem'])
                 if s['exit'] not in (None,'0') or s['exit'] is None and not s['alive'] and time.time()-j['started']>30: raise RuntimeError('Training failed: '+str(j)+' '+str(s))
-            hosts = ('school','laptop','local')
+            hosts = ('4090',) if not smoke_ok else ('4090','school','laptop','local')
             for host in hosts:
                 if not pending or host not in ready or time.monotonic()-last[host]<15 or sum(j['host']==host and old.probe(host,j['stem'])['alive'] for j in jobs)>=MAX[host] or not admit(host): continue
                 if not smoke_ok:
