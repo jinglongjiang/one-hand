@@ -15,7 +15,7 @@ old = importlib.util.module_from_spec(spec); spec.loader.exec_module(old)
 Q = shlex.quote
 A, OUT, SRC = old.A, old.OUT, HERE.parents[1]
 ROOTS = {'school':'/home/poult/Jasper的文档/paper4/futtok/learn-4090',
-         'local':str(OUT/'work-futlearn-4090'), '4090':'/root/temp/paper4-futtok',
+         'local':str(OUT/'work-futlearn-4090'), '4090':'/root/temp/paper4-futtok-v2',
          'laptop':'/home/jasper/temp/paper4/futtok-learn-4090'}
 PYS = {'school':old.PYS['school'], 'local':old.PYS['local'],
        '4090':'/root/temp/paper4-p0E/venv/bin/python', 'laptop':'/home/jasper/temp/paper4/futtok-r3/venv/bin/python'}
@@ -117,7 +117,7 @@ def main():
             for j in jobs:
                 s=old.probe(j['host'],j['stem'])
                 if s['exit'] not in (None,'0') or s['exit'] is None and not s['alive'] and time.time()-j['started']>30: raise RuntimeError('Training failed: '+str(j)+' '+str(s))
-            hosts = ('4090',) if not smoke_ok else ('4090','school','laptop','local')
+            hosts = (('4090',) if '4090' in futures or '4090' in ready else ('school','laptop','local')) if not smoke_ok else ('4090','school','laptop','local')
             for host in hosts:
                 if not pending or host not in ready or time.monotonic()-last[host]<15 or sum(j['host']==host and old.probe(host,j['stem'])['alive'] for j in jobs)>=MAX[host] or not admit(host): continue
                 if not smoke_ok:
