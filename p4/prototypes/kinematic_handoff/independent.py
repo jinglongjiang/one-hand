@@ -66,7 +66,7 @@ def run(config_path, output, seed, machine, pooling="mean", order="st", repr="wo
     if (future != "none" or hist_mult != 1) and arm != "tsmax":
         raise ValueError("Future and long-history arms require tsmax")
     use_pooling(pooling, order, repr, future=future)
-    print(f"pooling: {pooling} order: {order} repr: {repr} start: {start} ({ARMS[arm].__name__})", flush=True)
+    print(f"pooling: {pooling} order: {order} repr: {repr} start: {start} future: {future} hist_mult: {hist_mult}", flush=True)
     manifest = start_run(output, paths, machine=machine, seed=seed, device="cpu", command=sys.argv)
     il_cases, ppo_cases = case_bases(seed)
     dev_cases = range(500, cfg["case_end"])
@@ -96,6 +96,8 @@ def run(config_path, output, seed, machine, pooling="mean", order="st", repr="wo
         robot = setup_robot_ilqr_config(str(paths[4]))
         trainer = CircleTrainer(sim, train, policy, robot, output, range(cfg["selection_cases"]),
                                 il_cases=il_cases, ppo_cases=ppo_cases, start=start)
+        encoder = trainer.rl.model.policy.features_extractor
+        print(f"encoder: {type(encoder).__module__}.{type(encoder).__name__} n_past: {encoder.n_past}", flush=True)
         il_path = output / "imitation_PPO"
         trainer.imitation_learning(cfg["expert_episodes"], cfg["il_epochs"],
                                    str(output / "expert_ilqr.npz"), str(il_path))
