@@ -14,4 +14,4 @@ export PYTHONPATH="$src:$src/third_party/KinematicRL" CUDA_VISIBLE_DEVICES='' OM
 export NPY_DISABLE_CPU_FEATURES='AVX512F AVX512CD AVX512_SKX AVX512_CLX AVX512_CNL AVX512_ICL' OPENBLAS_CORETYPE=Haswell ATEN_CPU_CAPABILITY=avx2 MKL_ENABLE_INSTRUCTIONS=AVX2
 future=none; mult=1
 case "$arm" in futcv) future=cv;; histlong) mult=2;; futlearn) future=learn;; *) exit 2;; esac
-nice -n 19 "$py" -m p4.prototypes.kinematic_handoff.independent --config configs/p0-b-independent.yaml --output "$run" --seed "$seed" --machine "$6" --pooling max --order ts --start converge --future "$future" --hist-mult "$mult" --expert-cache "$root/expert/s$seed.npz"
+nice -n 19 "$py" -m p4.prototypes.kinematic_handoff.independent --config configs/p0-b-independent.yaml --output "$run" --seed "$seed" --machine "$6" --pooling max --order ts --start converge --future "$future" --hist-mult "$mult" --expert-cache "$root/expert/s$seed.npz" --expert-state "$root/expert/s$seed.pkl"

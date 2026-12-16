@@ -14,12 +14,13 @@ import traceback
 A = Path('/home/abc/temp/paper4-transformer/p0/H6/auto-chain')
 OUT = Path('/home/abc/temp/paper4-transformer/p0/H6/futtok-smoke')
 SRC = Path('/home/abc/temp/paper4-transformer/p0/H6/futtok-src')
-BASE = OUT/'work'
-REMOTE = '/home/poult/Jasper的文档/paper4/futtok'
+BASE = OUT/'work-r2'
+REMOTE = '/home/poult/Jasper的文档/paper4/futtok/attempt2'
 PYS = {'local':'/home/abc/temp/paper4-transformer/p0/D/venv-sb3/bin/python',
        'school':'/home/poult/Jasper的文档/paper4/W4-kinematic/jasper_w4_kinematic/bin/python'}
 SCENES = ('circle_r4_h5', 'square_w10_h10', 'circle_r4_h10', 'square_w10_h20', 'circle_r6_h12', 'square_w14_h20')
 CRITERIA = '5371f9941b2d7195050cbb0749c7aa6399a00ceac7dda79e20ad8b0b196f9dee'
+CACHES = {101:'8e8561d3cf200767', 102:'8a819b9faa882593', 103:'8d98d1f8253a62a9'}
 Q = shlex.quote
 
 
@@ -87,21 +88,24 @@ def prepare(commit):
     for seed in (101,102,103):
         path=BASE/'expert'/f's{seed}.npz'
         if not path.exists(): path.symlink_to(Path('/home/abc/temp/paper4-transformer/p0/E-local/runs')/f'full-tsmaxcs-s{seed}'/'expert_ilqr.npz')
+        state=BASE/'expert'/f's{seed}.pkl'
+        if not state.exists(): state.symlink_to(Path('/home/abc/temp/paper4-transformer/p0/H6/expert-cache')/CACHES[seed]/'state.pkl')
     bundle=OUT/'futtok-src.bundle'
     subprocess.run(['git','bundle','create',str(bundle),'futtok'],cwd=SRC,check=True,timeout=30)
     call('school','mkdir -p '+Q(REMOTE+'/expert')+' '+Q(REMOTE+'/jobs')+' '+Q(REMOTE+'/runs'))
     subprocess.run(['rsync','-aL','--protect-args',str(bundle),'school:'+REMOTE+'/source.bundle'],check=True,timeout=300)
     call('school','set -e; test ! -e '+Q(REMOTE+'/src')+'; git clone -q -b futtok '+Q(REMOTE+'/source.bundle')+' '+Q(REMOTE+'/src')+"; printf '%s\\n' "+Q(commit)+' > '+Q(REMOTE+'/commit'))
     for seed in (101,102,103):
-        subprocess.run(['rsync','-aL','--protect-args',str(BASE/'expert'/f's{seed}.npz'),'school:'+REMOTE+f'/expert/s{seed}.npz'],check=True,timeout=300)
-        if call('school','sha256sum '+Q(REMOTE+f'/expert/s{seed}.npz')).split()[0] != digest(BASE/'expert'/f's{seed}.npz'):
-            raise RuntimeError('Expert cache transfer mismatch')
+        for ext in ('npz','pkl'):
+            subprocess.run(['rsync','-aL','--protect-args',str(BASE/'expert'/f's{seed}.{ext}'),'school:'+REMOTE+f'/expert/s{seed}.{ext}'],check=True,timeout=300)
+            if call('school','sha256sum '+Q(REMOTE+f'/expert/s{seed}.{ext}')).split()[0] != digest(BASE/'expert'/f's{seed}.{ext}'):
+                raise RuntimeError('Expert cache transfer mismatch')
     if call('school',Q(PYS['school'])+' -c '+Q('import torch,rvo2,stable_baselines3; print("ok")')) != 'ok':
         raise RuntimeError('School runtime failed')
 
 
 def main(arms):
-    group='-'.join(arms); state_path=A/f'futtok-chain-{group}-state.json'; done=A/f'futtok-DONE-{group}.json'
+    group='-'.join(arms)+'-r2'; state_path=A/f'futtok-chain-{group}-state.json'; done=A/f'futtok-DONE-{group}.json'
     jobs=[]; evals=[]; finished=set(); last={'local':0.,'school':0.}
     try:
         if done.exists() or state_path.exists(): raise RuntimeError('Chain state already exists')
@@ -186,7 +190,7 @@ if __name__=='__main__':
     args=parser.parse_args()
     if len(set(args.arms))!=len(args.arms): parser.error('Duplicate arms')
     if 'futlearn' in args.arms: parser.error('futlearn supervision is not connected')
-    name='-'.join(args.arms); ticks=Path('/proc/self/stat').read_text().rsplit(')',1)[1].split()[19]
+    name='-'.join(args.arms)+'-r2'; ticks=Path('/proc/self/stat').read_text().rsplit(')',1)[1].split()[19]
     pidfile=A/f'futtok-chain-{name}.pid'
     with pidfile.open('x') as f: f.write(f'{os.getpid()} {ticks}\n')
     main(args.arms)

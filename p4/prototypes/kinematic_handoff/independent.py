@@ -6,6 +6,7 @@ training case streams, so the iLQR demonstrations, DAgger and PPO episodes diffe
 
 import argparse
 import json
+import pickle
 import random
 import shutil
 import sys
@@ -36,6 +37,11 @@ SMOKE = dict(kind="p0-b-independent-smoke", expert_episodes=6, il_epochs=10, il_
 # 5e5 cases, so bases 1e6 apart never overlap; all are train cases (NumPy seed >= 2000).
 CASE_STRIDE = 1_000_000
 SEEDS = range(100, 200)
+EXPERT_HASHES = {
+    101: ("b2bef92a1d225d78bf1cacd8ddf132f204f2082b3fa5c950867030b1aa8e9a6d", "38594424294e69583726165dc6041290c1c668f7ada30a968ea0b6c30a9af4f5"),
+    102: ("5928c6bf0762e3097c084b9f7d09ad7450a2e7cedf974d0aecf272a382a50174", "52d7fe62f5ae922db4ff1ea9e2fcd65210405cbe9eaf33b9e605c7a0325fac98"),
+    103: ("ec6399f818302ccaab6cd9d88fb77256ca1d346d1b550aa83336f4b067b18732", "81bf1ab0c50ba234c542fe72bc82a1a7e2114df66aa1e57df7e5bbb1ce153f5a"),
+}
 
 
 def case_bases(seed):
@@ -48,7 +54,7 @@ def seed_all(seed):
     torch.manual_seed(seed)
 
 
-def run(config_path, output, seed, machine, pooling="mean", order="st", repr="world", start="circle", future="none", hist_mult=1, expert_cache=None):
+def run(config_path, output, seed, machine, pooling="mean", order="st", repr="world", start="circle", future="none", hist_mult=1, expert_cache=None, expert_state=None):
     config_path, output = Path(config_path).resolve(), Path(output).resolve()
     cfg = yaml_file(config_path)
     if cfg not in (FULL, SMOKE) or seed not in SEEDS:
@@ -56,6 +62,11 @@ def run(config_path, output, seed, machine, pooling="mean", order="st", repr="wo
     smoke = cfg == SMOKE
     if future == "learn":
         raise NotImplementedError("Future supervision is not yet connected to BC and PPO; training is disabled")
+    if bool(expert_cache) != bool(expert_state):
+        raise ValueError("Expert cache reuse requires its matching post-collection state")
+    if expert_cache and (start != "converge" or seed not in EXPERT_HASHES or
+                         (sha256(expert_cache), sha256(expert_state)) != EXPERT_HASHES[seed]):
+        raise ValueError("Expert cache, state, seed or start do not match the original collection")
     paths = [config_path] + [NATIVE / "configs" / name for name in
                              ("sim_benchmark.yaml", "train_benchmark.yaml", "policy.yaml", "robot_ilqr_benchmark.yaml")]
     if torch.cuda.is_available():
@@ -96,6 +107,16 @@ def run(config_path, output, seed, machine, pooling="mean", order="st", repr="wo
         robot = setup_robot_ilqr_config(str(paths[4]))
         trainer = CircleTrainer(sim, train, policy, robot, output, range(cfg["selection_cases"]),
                                 il_cases=il_cases, ppo_cases=ppo_cases, start=start)
+        if expert_state:
+            with open(expert_state, "rb") as stream:
+                state = pickle.load(stream)
+            for env_item, counters in zip(trainer.imitation_env.venv.envs, state["counters"], strict=True):
+                env_item.unwrapped.case_counter.update(counters)
+            trainer.controller.teacher.prev_sol[...] = state["prev_sol"]
+            counts = state["counts"]
+            trainer.imitation_env.episodes, trainer.imitation_env.successes, trainer.imitation_env.steps, trainer.controller.calls = counts
+            random.setstate(state["rng"][0]); np.random.set_state(state["rng"][1]); torch.set_rng_state(state["rng"][2])
+            print(f"restored expert state: {counts[0]} episodes, counters: {[c['train'] for c in state['counters']]}", flush=True)
         encoder = trainer.rl.model.policy.features_extractor
         print(f"encoder: {type(encoder).__module__}.{type(encoder).__name__} n_past: {encoder.n_past}", flush=True)
         il_path = output / "imitation_PPO"
@@ -186,8 +207,9 @@ if __name__ == "__main__":
     parser.add_argument("--future", choices=["none", "cv", "learn"], default="none")
     parser.add_argument("--hist-mult", type=int, choices=[1, 2], default=1)
     parser.add_argument("--expert-cache")
+    parser.add_argument("--expert-state")
     args = parser.parse_args()
     result = run(args.config, args.output, args.seed, args.machine, args.pooling, args.order, args.repr, args.start,
-                 args.future, args.hist_mult, args.expert_cache)
+                 args.future, args.hist_mult, args.expert_cache, args.expert_state)
     print(json.dumps({k: result[k] for k in ("status", "pooling", "order", "repr", "start", "best_il_origin", "ppo_episodes",
                                              "final_checkpoint")}))
