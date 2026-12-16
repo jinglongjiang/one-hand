@@ -24,11 +24,31 @@ MAX = {'school':4, 'local':3, '4090':3, 'laptop':2}
 STATE, DONE = A/'futtok-chain-r3-state.json', A/'futtok-DONE-r3.json'
 PIDFILE = A/'futtok-chain-r3.pid'
 HANDOFF = A/'futtok-chain-r3-before-learn.json'
+EXISTING = {('futcv',101):2537730,('futcv',102):2537783,('futcv',103):207302,
+            ('histlong',101):2537826,('histlong',102):207333,('histlong',103):2539889}
+STARTTICKS = {('futcv',101):'113028085',('futcv',102):'113029729',('futcv',103):'52125175',
+              ('histlong',101):'113031420',('histlong',102):'52127361',('histlong',103):'113119269'}
 MIGRATION = ['train 31ab2e2dfcf40f5b8f3ba8255fbfac7914dc7743f7cdc49f5ecd38ac42c9203c',
              'square 0f41d44154cabe704dadc065a05e4a06b8000897553d413ab9471a39c8d0a805']
 
 
 def call(host, script): return old.call(host, script)
+
+
+def adopt_jobs(previous):
+    jobs = []
+    for item in previous['jobs']:
+        key = (item['arm'], item['seed'])
+        if key not in EXISTING or item['pid'] != EXISTING[key]: raise RuntimeError('Unexpected prior job')
+        s = old.probe(item['host'], item['stem'])
+        if not s['ident'] or int(s['ident'][0]) != item['pid'] or not (s['alive'] or s['exit'] == '0'):
+            raise RuntimeError('Prior job identity or status mismatch')
+        if s['ident'][1] != STARTTICKS[key] or item.get('ticks', STARTTICKS[key]) != s['ident'][1]:
+            raise RuntimeError('Prior job starttime changed')
+        jobs.append(dict(item, ticks=s['ident'][1], adopted=True))
+    if len(jobs) != 6 or len({(j['arm'], j['seed']) for j in jobs}) != 6:
+        raise RuntimeError('Expected six unique existing jobs')
+    return jobs
 
 
 def admit(host):
@@ -98,15 +118,7 @@ def main():
         if old.digest(OUT/'criteria.json') != old.CRITERIA: raise RuntimeError('Criteria hash changed')
         if subprocess.check_output(['git','status','--porcelain','--untracked-files=all'],cwd=SRC,text=True).strip(): raise RuntimeError('Dirty source')
         commit=subprocess.check_output(['git','rev-parse','HEAD'],cwd=SRC,text=True).strip()
-        previous=json.loads(HANDOFF.read_text())
-        expected={('futcv',101):2537730,('futcv',102):2537783,('futcv',103):207302,
-                  ('histlong',101):2537826,('histlong',102):207333,('histlong',103):2539889}
-        for item in previous['jobs']:
-            if (item['arm'],item['seed']) not in expected or item['pid']!=expected[item['arm'],item['seed']]: raise RuntimeError('Unexpected prior job')
-            s=old.probe(item['host'],item['stem'])
-            if not s['ident'] or int(s['ident'][0])!=item['pid'] or not (s['alive'] or s['exit']=='0'): raise RuntimeError('Prior job identity or status mismatch')
-            item['ticks']=s['ident'][1]; item['adopted']=True; jobs.append(item)
-        if len(jobs)!=6: raise RuntimeError('Expected six existing jobs')
+        jobs=adopt_jobs(json.loads(HANDOFF.read_text()))
         bundle=OUT/'futtok-src-learn.bundle'
         subprocess.run(['git','bundle','create',str(bundle),'futlearn'],cwd=SRC,check=True,timeout=30)
         prepare('local',commit,bundle); ready.add('local')

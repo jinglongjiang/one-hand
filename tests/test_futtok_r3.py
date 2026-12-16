@@ -1,5 +1,6 @@
 import importlib.util
 import json
+import pytest
 from pathlib import Path
 
 
@@ -23,3 +24,14 @@ def test_machine_admission_limits(monkeypatch):
     assert not r3.admit('laptop')
     probe(11.01, 8, 10)
     assert not r3.admit('school')
+
+
+def test_adoption_requires_same_starttime(monkeypatch):
+    items = [{'arm':arm, 'seed':seed, 'pid':pid, 'host':'school', 'stem':str(pid), 'ticks':r3.STARTTICKS[arm,seed]}
+             for (arm,seed),pid in r3.EXISTING.items()]
+    ticks = {str(pid):r3.STARTTICKS[key] for key,pid in r3.EXISTING.items()}
+    monkeypatch.setattr(r3.old, 'probe', lambda host, stem: {'ident':[stem,ticks[stem]], 'alive':True, 'exit':None})
+    assert all(item['adopted'] for item in r3.adopt_jobs({'jobs':items}))
+    items[0]['ticks'] = '41'
+    with pytest.raises(RuntimeError, match='starttime'):
+        r3.adopt_jobs({'jobs':items})
