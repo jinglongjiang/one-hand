@@ -90,11 +90,11 @@ def prepare(commit):
         if not path.exists(): path.symlink_to(Path('/home/abc/temp/paper4-transformer/p0/E-local/runs')/f'full-tsmaxcs-s{seed}'/'expert_ilqr.npz')
         state=BASE/'expert'/f's{seed}.pkl'
         if not state.exists(): state.symlink_to(Path('/home/abc/temp/paper4-transformer/p0/H6/expert-cache')/CACHES[seed]/'state.pkl')
-    bundle=OUT/'futtok-src.bundle'
+    bundle=OUT/'futtok-src-r2.bundle'
     subprocess.run(['git','bundle','create',str(bundle),'futtok'],cwd=SRC,check=True,timeout=30)
     call('school','mkdir -p '+Q(REMOTE+'/expert')+' '+Q(REMOTE+'/jobs')+' '+Q(REMOTE+'/runs'))
     subprocess.run(['rsync','-aL','--protect-args',str(bundle),'school:'+REMOTE+'/source.bundle'],check=True,timeout=300)
-    call('school','set -e; test ! -e '+Q(REMOTE+'/src')+'; git clone -q -b futtok '+Q(REMOTE+'/source.bundle')+' '+Q(REMOTE+'/src')+"; printf '%s\\n' "+Q(commit)+' > '+Q(REMOTE+'/commit'))
+    call('school','set -e; if test ! -e '+Q(REMOTE+'/src')+'; then git clone -q -b futtok '+Q(REMOTE+'/source.bundle')+' '+Q(REMOTE+'/src')+'; fi; test "$(git -C '+Q(REMOTE+'/src')+' rev-parse HEAD)" = '+Q(commit)+'; test -z "$(git -C '+Q(REMOTE+'/src')+' status --porcelain --untracked-files=all)"'+"; printf '%s\\n' "+Q(commit)+' > '+Q(REMOTE+'/commit'))
     for seed in (101,102,103):
         for ext in ('npz','pkl'):
             subprocess.run(['rsync','-aL','--protect-args',str(BASE/'expert'/f's{seed}.{ext}'),'school:'+REMOTE+f'/expert/s{seed}.{ext}'],check=True,timeout=300)
