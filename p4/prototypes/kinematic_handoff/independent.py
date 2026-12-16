@@ -7,6 +7,7 @@ training case streams, so the iLQR demonstrations, DAgger and PPO episodes diffe
 import argparse
 import json
 import random
+import shutil
 import sys
 import time
 import traceback
@@ -47,18 +48,24 @@ def seed_all(seed):
     torch.manual_seed(seed)
 
 
-def run(config_path, output, seed, machine, pooling="mean", order="st", repr="world", start="circle"):
+def run(config_path, output, seed, machine, pooling="mean", order="st", repr="world", start="circle", future="none", hist_mult=1, expert_cache=None):
     config_path, output = Path(config_path).resolve(), Path(output).resolve()
     cfg = yaml_file(config_path)
     if cfg not in (FULL, SMOKE) or seed not in SEEDS:
         raise ValueError("Unfrozen P0-B contract or seed outside 100..199")
     smoke = cfg == SMOKE
+    if future == "learn":
+        raise NotImplementedError("Future supervision is not yet connected to BC and PPO; training is disabled")
     paths = [config_path] + [NATIVE / "configs" / name for name in
                              ("sim_benchmark.yaml", "train_benchmark.yaml", "policy.yaml", "robot_ilqr_benchmark.yaml")]
     if torch.cuda.is_available():
         raise RuntimeError("Use CPU only")
     arm = arm_name(pooling, order, repr)
-    use_pooling(pooling, order, repr)  # before any policy is built, so IL, PPO and every saved zip carry this class
+    if hist_mult not in (1, 2) or (hist_mult == 2 and future != "none"):
+        raise ValueError("Choose future tokens or double history, not both")
+    if (future != "none" or hist_mult != 1) and arm != "tsmax":
+        raise ValueError("Future and long-history arms require tsmax")
+    use_pooling(pooling, order, repr, future=future)
     print(f"pooling: {pooling} order: {order} repr: {repr} start: {start} ({ARMS[arm].__name__})", flush=True)
     manifest = start_run(output, paths, machine=machine, seed=seed, device="cpu", command=sys.argv)
     il_cases, ppo_cases = case_bases(seed)
@@ -66,6 +73,17 @@ def run(config_path, output, seed, machine, pooling="mean", order="st", repr="wo
     trainer = env = None
     try:
         sim, train, policy = (yaml_file(path) for path in paths[1:4])
+        policy["KinematicRLPolicy"]["n_past"] *= hist_mult
+        if expert_cache:
+            cache = output / "expert_ilqr.npz"
+            if hist_mult == 1:
+                shutil.copyfile(expert_cache, cache)
+            else:
+                from .future_data import expert_sequences
+                with np.load(expert_cache) as data:
+                    entries = {key: data[key] for key in data.files}
+                entries["expert_observations"] = expert_sequences(entries["expert_observations"])[0]
+                np.savez_compressed(cache, **entries)
         if sim["Sim"]["val_size"] != 100 or sim["Robot"]["common"]["visible"]:
             raise ValueError("Unexpected native selection pool or robot visibility")
         rl_episodes = train["rl"]["rl_episodes"]
@@ -89,7 +107,7 @@ def run(config_path, output, seed, machine, pooling="mean", order="st", repr="wo
         # PPO stage: identical to diagnostic_long.run (r7) with this seed and case base.
         ppo_start = time.monotonic()
         seed_all(seed)
-        env = make_train_env(sim, seed=ppo_cases, n_envs=6, start=start)
+        env = make_train_env(sim, seed=ppo_cases, n_envs=6, start=start, n_past=policy["KinematicRLPolicy"]["n_past"])
         raw = env.envs[0].unwrapped
         policy_config = dict(policy["KinematicRLPolicy"], handle_pad_obs=False,
                              robot_state_dims=raw.robot_state_dims, human_state_dims=raw.human_state_dims,
@@ -163,7 +181,11 @@ if __name__ == "__main__":
                         help="ego: tokens in the robot frame, human velocity relative to the robot")
     parser.add_argument("--start", choices=["circle", "converge"], default="circle",
                         help="converge: odd IL/PPO training cases use env.ConvergeStartCrowdSim's converging start")
+    parser.add_argument("--future", choices=["none", "cv", "learn"], default="none")
+    parser.add_argument("--hist-mult", type=int, choices=[1, 2], default=1)
+    parser.add_argument("--expert-cache")
     args = parser.parse_args()
-    result = run(args.config, args.output, args.seed, args.machine, args.pooling, args.order, args.repr, args.start)
+    result = run(args.config, args.output, args.seed, args.machine, args.pooling, args.order, args.repr, args.start,
+                 args.future, args.hist_mult, args.expert_cache)
     print(json.dumps({k: result[k] for k in ("status", "pooling", "order", "repr", "start", "best_il_origin", "ppo_episodes",
                                              "final_checkpoint")}))

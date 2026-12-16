@@ -87,8 +87,9 @@ class CircleTrainer(Trainer):
         self.dagger_learning_rate = train["il"]["dagger_learning_rate"]
         self.il_batch_size = train["il"]["il_batch_size"]
         self.use_kl = train["il"]["use_kl"]
-        self.train_env = make_train_env(sim, seed=ppo_cases, n_envs=train["n_envs"], start=start)
-        self.imitation_env = EpisodeCounts(make_train_env(sim, seed=il_cases, n_envs=train["n_envs"], start=start))
+        n_past = policy["KinematicRLPolicy"]["n_past"]
+        self.train_env = make_train_env(sim, seed=ppo_cases, n_envs=train["n_envs"], start=start, n_past=n_past)
+        self.imitation_env = EpisodeCounts(make_train_env(sim, seed=il_cases, n_envs=train["n_envs"], start=start, n_past=n_past))
         self.started = time.monotonic()
         model_config = DifferentialDriveConfig(order=sim["Robot"]["order"])
         cost = DifferentialDriveNavCostConfig(

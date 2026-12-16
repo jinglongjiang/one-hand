@@ -62,7 +62,7 @@ class ConvergeStartCrowdSim(CrowdSim):
             self.humans.append(human)
 
 
-def make_train_env(config, *, seed, n_envs=1, case_stride=100000, start="circle"):
+def make_train_env(config, *, seed, n_envs=1, case_stride=100000, start="circle", n_past=4):
     """Build native four-frame environments; train cases start at seed + rank * case_stride.
 
     Each reset advances the upstream training case counter. Upstream adds 2000
@@ -86,7 +86,7 @@ def make_train_env(config, *, seed, n_envs=1, case_stride=100000, start="circle"
         def build():
             env = (CrowdSim if start == "circle" else ConvergeStartCrowdSim)(config=deepcopy(config), render_mode="train")
             env.case_counter["train"] = seed + rank * case_stride
-            return CircleTrainingReset(PastObsStackingWrapper(env, n_past=4))
+            return CircleTrainingReset(PastObsStackingWrapper(env, n_past=n_past))
         return build
 
     return DummyVecEnv([make_one(rank) for rank in range(n_envs)])
