@@ -76,7 +76,7 @@ class CircleTrainer(Trainer):
     """Use the native IL routine with isolated circle-only data and selection."""
 
     def __init__(self, sim, train, policy, robot, output, selection_cases, il_cases=10000, ppo_cases=20000,
-                 start="circle"):
+                 start="circle", rl_class=KinematicRL):
         self.output, self.sim, self.selection_cases = output, sim, selection_cases
         self.selection = []
         self.best_reward = float("-inf")
@@ -102,7 +102,7 @@ class CircleTrainer(Trainer):
         policy_config = dict(policy["KinematicRLPolicy"], handle_pad_obs=False,
                              robot_state_dims=raw.robot_state_dims, human_state_dims=raw.human_state_dims,
                              max_human_num=5)
-        self.rl = KinematicRL()
+        self.rl = rl_class()
         self.rl.setup_training(env=self.train_env, policy_config=policy_config,
                                n_episodes=train["rl"]["rl_episodes"], device=torch.device("cpu"),
                                learning_rate=train["rl"]["rl_learning_rate"],

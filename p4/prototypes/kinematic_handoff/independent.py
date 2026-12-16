@@ -60,8 +60,8 @@ def run(config_path, output, seed, machine, pooling="mean", order="st", repr="wo
     if cfg not in (FULL, SMOKE) or seed not in SEEDS:
         raise ValueError("Unfrozen P0-B contract or seed outside 100..199")
     smoke = cfg == SMOKE
-    if future == "learn":
-        raise NotImplementedError("Future supervision is not yet connected to BC and PPO; training is disabled")
+    if future == "learn" and not expert_cache:
+        raise ValueError("Learned future tokens require the matching labelled expert cache")
     if bool(expert_cache) != bool(expert_state):
         raise ValueError("Expert cache reuse requires its matching post-collection state")
     if expert_cache and (start != "converge" or seed not in EXPERT_HASHES or
@@ -105,8 +105,13 @@ def run(config_path, output, seed, machine, pooling="mean", order="st", repr="wo
         train["rl"]["rl_episodes"] = cfg["il_rl_episodes"]
         seed_all(seed)
         robot = setup_robot_ilqr_config(str(paths[4]))
+        if future == "learn":
+            from .future_training import FutureKinematicRL
+            rl_class = FutureKinematicRL
+        else:
+            rl_class = KinematicRL
         trainer = CircleTrainer(sim, train, policy, robot, output, range(cfg["selection_cases"]),
-                                il_cases=il_cases, ppo_cases=ppo_cases, start=start)
+                                il_cases=il_cases, ppo_cases=ppo_cases, start=start, rl_class=rl_class)
         if expert_state:
             with open(expert_state, "rb") as stream:
                 state = pickle.load(stream)
@@ -119,6 +124,10 @@ def run(config_path, output, seed, machine, pooling="mean", order="st", repr="wo
             print(f"restored expert state: {counts[0]} episodes, counters: {[c['train'] for c in state['counters']]}", flush=True)
         encoder = trainer.rl.model.policy.features_extractor
         print(f"encoder: {type(encoder).__module__}.{type(encoder).__name__} n_past: {encoder.n_past}", flush=True)
+        if future == "learn":
+            with np.load(output / "expert_ilqr.npz") as data:
+                trainer.rl.set_expert_labels(data["expert_observations"])
+            print(f"future expert labels ready: {len(trainer.rl.future_index)} observations, auxiliary weight 0.1", flush=True)
         il_path = output / "imitation_PPO"
         trainer.imitation_learning(cfg["expert_episodes"], cfg["il_epochs"],
                                    str(output / "expert_ilqr.npz"), str(il_path))
@@ -147,7 +156,11 @@ def run(config_path, output, seed, machine, pooling="mean", order="st", repr="wo
         model.set_parameters(str(il_path) + ".zip")
         if {arm_of(trainer.rl.model.policy.features_extractor), arm_of(model.policy.features_extractor)} != {arm}:
             raise RuntimeError("Pooling/order/repr of the built policies differs from --pooling/--order/--repr")
-        model.__class__ = LoggedPPO
+        if future == "learn":
+            from .future_training import FutureLoggedPPO
+            model.__class__ = FutureLoggedPPO
+        else:
+            model.__class__ = LoggedPPO
         model.metric_path = str(output / "ppo-updates.jsonl")
         cb = LongCheckpoints(output, cfg["target"], cfg["hard_limit"], cfg["interval"])
         cb.model = model
