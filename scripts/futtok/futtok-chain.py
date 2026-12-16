@@ -186,6 +186,11 @@ def main(arms):
 
 
 if __name__=='__main__':
+    if sys.argv[1:] == ['--resume-r3']:
+        sys.path.insert(0, str(Path(__file__).resolve().parent))
+        from futtok_r3 import main as resume
+        resume()
+        sys.exit(0)
     parser=argparse.ArgumentParser(); parser.add_argument('--arms',nargs='+',choices=['futcv','histlong','futlearn'],required=True)
     args=parser.parse_args()
     if len(set(args.arms))!=len(args.arms): parser.error('Duplicate arms')
