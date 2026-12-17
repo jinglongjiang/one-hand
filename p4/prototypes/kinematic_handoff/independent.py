@@ -208,6 +208,8 @@ def run(config_path, output, seed, machine, pooling="mean", order="st", repr="wo
 def resume(config_path, output, seed, machine, resume_from, target):
     """Resume a saved PPO policy and optimizer on fresh, non-overlapping training cases."""
     from stable_baselines3.common.save_util import load_from_zip_file
+    from stable_baselines3.common.utils import get_schedule_fn
+    from crowd_nav.utils.schedule import schedule
     from .provenance import write_json
     output, resume_from = Path(output).resolve(), Path(resume_from).resolve(strict=True)
     paths = [Path(config_path).resolve()] + [NATIVE / "configs" / name for name in
@@ -224,10 +226,12 @@ def resume(config_path, output, seed, machine, resume_from, target):
         seed_all(seed)
         # Saved zip has no environment counters; advance each rank beyond all 2995 prior episodes.
         env = make_train_env(sim, seed=case_bases(seed)[1] + 3000, n_envs=6, start="converge", n_past=4)
-        data, params, _ = load_from_zip_file(str(resume_from), device="cpu")
+        lr = schedule(warmup_ratio=0.0, max_lr=yaml_file(paths[2])["rl"]["rl_learning_rate"], min_lr=1e-6)
+        schedules = {"learning_rate": lr, "lr_schedule": lr, "clip_range": get_schedule_fn(0.2)}
+        data, params, _ = load_from_zip_file(str(resume_from), device="cpu", custom_objects=schedules)
         if data["_total_timesteps"] != 10000000 or data["ent_coef"] != 0.01 or not params["policy.optimizer"]["state"]:
             raise ValueError("Unexpected original PPO schedule or missing optimizer state")
-        model = PPO.load(str(resume_from), env=env, device="cpu", force_reset=True)
+        model = PPO.load(str(resume_from), env=env, device="cpu", force_reset=True, custom_objects=schedules)
         for name, value in model.policy.state_dict().items():
             if not torch.equal(value.cpu(), params["policy"][name].cpu()):
                 raise RuntimeError(f"Loaded policy mismatch: {name}")
