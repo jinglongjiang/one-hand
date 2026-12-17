@@ -64,7 +64,7 @@ def encode_varying(encoder, raw_obs, max_humans):
     if pooling_of(encoder) == "group":  # p4 direction G (pooling.GroupLocalEncoder)
         return encoder.group_encode(embedded.reshape(b, n, max_humans, -1), mask, human_polar[..., 0], robot_polar)
     if order_of(encoder) == "ts":  # p4 direction D (pooling.TimeFirstEncoder)
-        return encoder.time_then_space(embedded.reshape(b, n, max_humans, -1), mask, robot_polar[:, -1, :])
+        return encoder.time_then_space(embedded.reshape(b, n, max_humans, -1), mask, robot_polar[:, -1, :], human_polar[:, -1])
     valid = mask.reshape(b * n, max_humans)
     nonempty = valid.any(dim=1)
     pooled = embedded.new_zeros((b * n, embedded.shape[-1]))
