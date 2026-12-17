@@ -45,6 +45,17 @@ def remote(command, check=True):
     return subprocess.run(['ssh','-o','BatchMode=yes','-o','ConnectTimeout=10','laptop',command],capture_output=True,text=True,check=check)
 
 
+def verify_inputs():
+    frozen=json.loads((BASE/'preregistration2.json').read_text())
+    revision=subprocess.check_output(['git','rev-parse','HEAD'],cwd=SRC,text=True).strip()
+    evaluator=subprocess.check_output(['git','rev-parse','HEAD'],cwd=EVAL_SRC,text=True).strip()
+    if revision != frozen['source_commit'] or evaluator != frozen['evaluator_commit']:
+        raise ValueError('Frozen source commit changed')
+    for path, expected in frozen['input_sha256'].items():
+        if sha(path) != expected:
+            raise ValueError(f'Frozen input changed: {path}')
+
+
 def loadavg(host):
     if host == 'local': return os.getloadavg()[0]
     return float(remote("cut -d' ' -f1 /proc/loadavg").stdout.strip())
@@ -231,9 +242,9 @@ def main():
     save(BASE/'chain2.pid',ident(os.getpid()))
     stage='training'
     try:
-        train_all()
+        verify_inputs(); train_all()
         stage='evaluation'; eval_all()
-        stage='bookkeeping'; report()
+        stage='bookkeeping'; verify_inputs(); report()
         for arm,seed in [('tsmaxcs',104),('tsmaxcs',105)]+[('B',s) for s in range(101,106)]:
             run=BASE/'runs'/f'{arm}6k-s{seed}'
             manifest=json.loads((run/'manifest.json').read_text()); manifest.update(status='COMPLETED',exit_code=0,result_sha256=sha(run/'training.json'),note='Training record; formal results are in chain2 formal directory.')
