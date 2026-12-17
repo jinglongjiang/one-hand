@@ -34,7 +34,11 @@ for idx, (cls, label, ax) in enumerate(zip(classes, labels, axes.flat)):
     orig = [json.loads(line) for line in origpath.read_text().splitlines()][case]
     assert orig['case_id']==case and orig['initial_state_sha256']==f['sha'] and orig['checkpoint_sha256']==sha
     dest = OUT/f'replay-{idx}'
-    rec = record_scene(agent, scene, spec, sim, [case], dest)[0]
+    if dest.exists():
+        rec = json.loads((dest/'cases.jsonl').read_text().strip())
+        assert rec['scene']==scene and rec['case_id']==case
+    else:
+        rec = record_scene(agent, scene, spec, sim, [case], dest)[0]
     assert rec['initial_state_sha256']==orig['initial_state_sha256'] and rec['outcome']==orig['outcome']
     assert abs(rec['time']-orig['time'])<1e-5 and abs(rec['path_length']-orig['path_length'])<1e-5
     with np.load(dest/'traj.npz') as z:
@@ -45,7 +49,7 @@ for idx, (cls, label, ax) in enumerate(zip(classes, labels, axes.flat)):
         ax.scatter(*robot[0],marker='o',s=20,color='#394b59',zorder=3)
         ax.scatter(*robot[-1],marker='x',s=30,color='#a33d37',zorder=3)
         ax.scatter(*goal,marker='*',s=45,color='#56815c',zorder=3)
-    ax.set_aspect('equal', adjustable='box'); ax.set_xlabel('x (m)'); ax.set_ylabel('y (m)')
+    ax.set_xlim(-9, 9); ax.set_ylim(-9, 9); ax.set_aspect('equal', adjustable='box'); ax.set_xlabel('x (m)'); ax.set_ylabel('y (m)')
     ax.set_title(f'{label}\n{scene}, case {case} | {rec["time"]:.2f} s', fontsize=9)
     selection.append({'class':cls,'scene':scene,'case':case,'candidates':len(candidates),'original':orig,'replay':rec})
 fig.legend(handles=[Line2D([0],[0],color='#c7cdcf',label='Human paths'),Line2D([0],[0],color='#bd6b41',label='Robot path'),Line2D([0],[0],marker='o',color='#394b59',ls='',label='Start'),Line2D([0],[0],marker='*',color='#56815c',ls='',label='Goal'),Line2D([0],[0],marker='x',color='#a33d37',ls='',label='End')], loc='outside lower center',ncol=5,frameon=False)
