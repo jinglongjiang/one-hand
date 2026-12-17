@@ -205,7 +205,7 @@ def run(config_path, output, seed, machine, pooling="mean", order="st", repr="wo
         append_registry(manifest, output)
 
 
-def resume(config_path, output, seed, machine, resume_from, target):
+def resume(config_path, output, seed, machine, resume_from, target, pooling, order, representation, start):
     """Resume a saved PPO policy and optimizer on fresh, non-overlapping training cases."""
     from stable_baselines3.common.save_util import load_from_zip_file
     from stable_baselines3.common.utils import get_schedule_fn
@@ -214,18 +214,18 @@ def resume(config_path, output, seed, machine, resume_from, target):
     output, resume_from = Path(output).resolve(), Path(resume_from).resolve(strict=True)
     paths = [Path(config_path).resolve()] + [NATIVE / "configs" / name for name in
              ("sim_benchmark.yaml", "train_benchmark.yaml", "policy.yaml", "robot_ilqr_benchmark.yaml")]
-    if yaml_file(paths[0]) != FULL or seed not in (101, 102, 103) or target < 3000:
-        raise ValueError("Expected original full contract, seed 101–103, and target >= 3000")
+    if yaml_file(paths[0]) != FULL or seed not in range(101, 106) or target < 3000:
+        raise ValueError("Expected original full contract, seed 101–105, and target >= 3000")
     if torch.cuda.is_available():
         raise RuntimeError("Use CPU only")
-    use_pooling("max", "ts", "world", future="none")
+    use_pooling(pooling, order, representation, future="none")
     manifest = start_run(output, paths, machine=machine, seed=seed, device="cpu", command=sys.argv)
     env = None
     try:
         sim = yaml_file(paths[1])
         seed_all(seed)
         # Saved zip has no environment counters; advance each rank beyond all 2995 prior episodes.
-        env = make_train_env(sim, seed=case_bases(seed)[1] + 3000, n_envs=6, start="converge", n_past=4)
+        env = make_train_env(sim, seed=case_bases(seed)[1] + 3000, n_envs=6, start=start, n_past=4)
         lr = schedule(warmup_ratio=0.0, max_lr=yaml_file(paths[2])["rl"]["rl_learning_rate"], min_lr=1e-6)
         schedules = {"learning_rate": lr, "lr_schedule": lr, "clip_range": get_schedule_fn(0.2)}
         data, params, _ = load_from_zip_file(str(resume_from), device="cpu", custom_objects=schedules)
@@ -244,7 +244,7 @@ def resume(config_path, output, seed, machine, resume_from, target):
                 loaded = loaded_optimizer["state"][key][name]
                 if not (torch.equal(loaded.cpu(), value.cpu()) if torch.is_tensor(value) else loaded == value):
                     raise RuntimeError(f"Loaded optimizer mismatch: {key} {name}")
-        if arm_of(model.policy.features_extractor) != "tsmax":
+        if arm_of(model.policy.features_extractor) != arm_name(pooling, order, representation):
             raise ValueError("Unexpected policy architecture")
         print(f"Loaded policy parameters identical; optimizer states={len(model.policy.optimizer.state)}; "
               f"timesteps={model.num_timesteps}; budget={data['_total_timesteps']}; episodes=2995", flush=True)
@@ -297,9 +297,9 @@ if __name__ == "__main__":
     parser.add_argument("--ppo-target", type=int)
     args = parser.parse_args()
     if args.resume_from:
-        if (args.pooling, args.order, args.repr, args.start, args.future, args.hist_mult) != ("max", "ts", "world", "converge", "none", 1) or args.ppo_target is None:
-            parser.error("Resume requires tsmaxcs, --future none, --hist-mult 1, and --ppo-target")
-        print(json.dumps(resume(args.config, args.output, args.seed, args.machine, args.resume_from, args.ppo_target)), flush=True)
+        if (args.pooling, args.order, args.repr, args.start, args.future, args.hist_mult) not in (("max", "ts", "world", "converge", "none", 1), ("mean", "st", "world", "circle", "none", 1)) or args.ppo_target is None:
+            parser.error("Resume requires the original tsmaxcs or B settings and --ppo-target")
+        print(json.dumps(resume(args.config, args.output, args.seed, args.machine, args.resume_from, args.ppo_target, args.pooling, args.order, args.repr, args.start)), flush=True)
         sys.exit(0)
     if args.ppo_target is not None:
         parser.error("--ppo-target requires --resume-from")
