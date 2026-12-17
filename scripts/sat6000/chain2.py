@@ -207,7 +207,7 @@ def bootstrap(data):
             point=np.stack([x.mean(axis=(0,1)) for x in diffs]).mean(axis=0); boots=np.empty((10000,3))
             for i in range(0,10000,250):
                 boots[i:i+250]=np.stack([d[si[i:i+250,:,None],ci[s][i:i+250,None,:]].mean(axis=(1,2)) for s,d in zip(scenes,diffs)]).mean(axis=0)
-            comp[label]={m:{'mean_pp':float(point[k]),'ci95_pp':[float(x) for x in np.percentile(boots[:,k],[2.5,97.5])]} for k,m in enumerate(('success','collision','timeout'))}
+            comp[label]={m:{'mean_pp':float(point[k]),'bootstrap_mean_pp':float(boots[:,k].mean()),'ci95_pp':[float(x) for x in np.percentile(boots[:,k],[2.5,97.5])]} for k,m in enumerate(('success','collision','timeout'))}
         result[f'{a}-{b}']=comp
     return result
 
@@ -227,11 +227,11 @@ def report():
                 hashes[key]=h
             data[arm][scene]=np.stack(arrays)
     comparisons=bootstrap(data); primary=comparisons['tsmaxcs6k-tsmaxcs3k']
-    success=primary['extrapolation']['success']; five=primary['5C']['success']['mean_pp']
+    success=primary['extrapolation']['success']; five=primary['5C']['success']['bootstrap_mean_pp']
     promoted=success['mean_pp']>0 and success['ci95_pp'][0]>0 and five>=-1
-    result={'comparisons':comparisons,'enter_second_step':promoted,'bootstrap_replicates':10000,'bootstrap_seed':20261216,'criteria':'extrapolation success mean > 0, 95% CI lower > 0, 5C mean >= -1 pp'}
+    result={'comparisons':comparisons,'enter_second_step':promoted,'bootstrap_replicates':10000,'bootstrap_seed':20261216,'criteria':'extrapolation success mean > 0, 95% CI lower > 0, 5C bootstrap mean >= -1 pp'}
     save(BASE/'formal'/'verdict.json',result)
-    lines=['# 饱和检查正式评测','',f'进入第二步：{promoted}。', '', '| 对比 | 范围 | 指标 | 均值差 pp | 95% CI pp |','|---|---|---|---:|---:|']
+    lines=['# 饱和检查正式评测','',f'进入第二步：{promoted}；5C bootstrap 均值 {five:+.3f} pp。', '', '| 对比 | 范围 | 指标 | 均值差 pp | 95% CI pp |','|---|---|---|---:|---:|']
     for comparison,c in comparisons.items():
         for region,metrics in c.items():
             for metric,v in metrics.items(): lines.append(f"| {comparison} | {region} | {metric} | {v['mean_pp']:+.2f} | [{v['ci95_pp'][0]:+.2f}, {v['ci95_pp'][1]:+.2f}] |")
