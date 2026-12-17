@@ -231,6 +231,15 @@ def resume(config_path, output, seed, machine, resume_from, target):
         for name, value in model.policy.state_dict().items():
             if not torch.equal(value.cpu(), params["policy"][name].cpu()):
                 raise RuntimeError(f"Loaded policy mismatch: {name}")
+        loaded_optimizer = model.policy.optimizer.state_dict()
+        saved_optimizer = params["policy.optimizer"]
+        if loaded_optimizer["param_groups"] != saved_optimizer["param_groups"]:
+            raise RuntimeError("Loaded optimizer groups differ from checkpoint")
+        for key, state in saved_optimizer["state"].items():
+            for name, value in state.items():
+                loaded = loaded_optimizer["state"][key][name]
+                if not (torch.equal(loaded.cpu(), value.cpu()) if torch.is_tensor(value) else loaded == value):
+                    raise RuntimeError(f"Loaded optimizer mismatch: {key} {name}")
         if arm_of(model.policy.features_extractor) != "tsmax":
             raise ValueError("Unexpected policy architecture")
         print(f"Loaded policy parameters identical; optimizer states={len(model.policy.optimizer.state)}; "
