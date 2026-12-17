@@ -142,9 +142,16 @@ def main():
             lines = logs[seed].read_text(errors='replace').splitlines()[-30:]
             errors.append(f'Training s{seed} exited {rc}; last 30 lines:\n'+'\n'.join(lines))
     try:
-        if 103 in workers and workers[103].returncode == 0:
+        if 103 in workers:
             (BASE/'runs').mkdir(exist_ok=True)
-            subprocess.run(['rsync','-aL','--protect-args',f'laptop:{REMOTE}/runs/tsmaxcs6k-s103',str(BASE/'runs')+'/'],check=True)
+            try:
+                subprocess.run(['rsync','-aL','--protect-args',f'laptop:{REMOTE}/runs/tsmaxcs6k-s103',str(BASE/'runs')+'/'],check=True)
+            except Exception:
+                errors.append('Laptop weight retrieval failed; original remains on laptop:\n'+traceback.format_exc())
+        for seed, worker in workers.items():
+            run = BASE/'runs'/f'tsmaxcs6k-s{seed}'
+            if worker.returncode and (run/'policy-6000.zip').is_file() and 'Saved policy-6000.zip at' in logs[seed].read_text(errors='replace'):
+                bookkeeping.append(f's{seed}: final checkpoint exists despite training process failure; inspect the 30-line training log in error.')
         if errors:
             raise RuntimeError('\n'.join(errors))
         for seed in (101,102,103):
