@@ -205,6 +205,65 @@ def run(config_path, output, seed, machine, pooling="mean", order="st", repr="wo
         append_registry(manifest, output)
 
 
+def resume(config_path, output, seed, machine, resume_from, target):
+    """Resume a saved PPO policy and optimizer on fresh, non-overlapping training cases."""
+    from stable_baselines3.common.save_util import load_from_zip_file
+    from .provenance import write_json
+    output, resume_from = Path(output).resolve(), Path(resume_from).resolve(strict=True)
+    paths = [Path(config_path).resolve()] + [NATIVE / "configs" / name for name in
+             ("sim_benchmark.yaml", "train_benchmark.yaml", "policy.yaml", "robot_ilqr_benchmark.yaml")]
+    if yaml_file(paths[0]) != FULL or seed not in (101, 102, 103) or target < 3000:
+        raise ValueError("Expected original full contract, seed 101–103, and target >= 3000")
+    if torch.cuda.is_available():
+        raise RuntimeError("Use CPU only")
+    use_pooling("max", "ts", "world", future="none")
+    manifest = start_run(output, paths, machine=machine, seed=seed, device="cpu", command=sys.argv)
+    env = None
+    try:
+        sim = yaml_file(paths[1])
+        seed_all(seed)
+        # Saved zip has no environment counters; advance each rank beyond all 2995 prior episodes.
+        env = make_train_env(sim, seed=case_bases(seed)[1] + 3000, n_envs=6, start="converge", n_past=4)
+        data, params, _ = load_from_zip_file(str(resume_from), device="cpu")
+        if data["_total_timesteps"] != 10000000 or data["ent_coef"] != 0.01 or not params["policy.optimizer"]["state"]:
+            raise ValueError("Unexpected original PPO schedule or missing optimizer state")
+        model = PPO.load(str(resume_from), env=env, device="cpu", force_reset=True)
+        for name, value in model.policy.state_dict().items():
+            if not torch.equal(value.cpu(), params["policy"][name].cpu()):
+                raise RuntimeError(f"Loaded policy mismatch: {name}")
+        if arm_of(model.policy.features_extractor) != "tsmax":
+            raise ValueError("Unexpected policy architecture")
+        print(f"Loaded policy parameters identical; optimizer states={len(model.policy.optimizer.state)}; "
+              f"timesteps={model.num_timesteps}; budget={data['_total_timesteps']}; episodes=2995", flush=True)
+        model.__class__ = LoggedPPO
+        model.metric_path = str(output / "ppo-updates.jsonl")
+        cb = LongCheckpoints(output, target, target + 5, 200)
+        cb.completed = 2995
+        cb.next_checkpoint = 3000 if target > 3000 else target
+        cb.initial = [p.detach().cpu().clone() for p in model.policy.parameters()]
+        budget = int(data["_total_timesteps"])
+        model.learn(total_timesteps=budget - model.num_timesteps, callback=cb,
+                    reset_num_timesteps=False, log_interval=1, progress_bar=False)
+        if cb.completed < target or not cb.records:
+            raise RuntimeError(f"Stopped at {cb.completed} before target {target}")
+        if cb.records[-1]["actual_episodes"] != cb.completed:
+            cb.record(cb.completed)
+        checkpoint = output / cb.records[-1]["checkpoint"]
+        result = dict(status="COMPLETED", seed=seed, ppo_episodes=cb.completed,
+                      source_sha256=sha256(resume_from), final_checkpoint=checkpoint.name,
+                      checkpoint_sha256=sha256(checkpoint), records=cb.records,
+                      original_schedule_steps=budget,
+                      restart_note="Environment, RNG and partial rollout are not in the source checkpoint; fresh non-overlapping cases used.")
+        write_json(output / "training.json", result)
+        return result
+    except BaseException:
+        write_json(output / "training-failure.json", {"error": traceback.format_exc()})
+        raise
+    finally:
+        if env is not None:
+            env.close()
+
+
 if __name__ == "__main__":
     parser = argparse.ArgumentParser()
     parser.add_argument("--config", required=True)
@@ -221,7 +280,16 @@ if __name__ == "__main__":
     parser.add_argument("--hist-mult", type=int, choices=[1, 2], default=1)
     parser.add_argument("--expert-cache")
     parser.add_argument("--expert-state")
+    parser.add_argument("--resume-from")
+    parser.add_argument("--ppo-target", type=int)
     args = parser.parse_args()
+    if args.resume_from:
+        if (args.pooling, args.order, args.repr, args.start, args.future, args.hist_mult) != ("max", "ts", "world", "converge", "none", 1) or args.ppo_target is None:
+            parser.error("Resume requires tsmaxcs, --future none, --hist-mult 1, and --ppo-target")
+        print(json.dumps(resume(args.config, args.output, args.seed, args.machine, args.resume_from, args.ppo_target)), flush=True)
+        sys.exit(0)
+    if args.ppo_target is not None:
+        parser.error("--ppo-target requires --resume-from")
     result = run(args.config, args.output, args.seed, args.machine, args.pooling, args.order, args.repr, args.start,
                  args.future, args.hist_mult, args.expert_cache, args.expert_state)
     print(json.dumps({k: result[k] for k in ("status", "pooling", "order", "repr", "start", "best_il_origin", "ppo_episodes",
