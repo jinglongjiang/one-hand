@@ -49,7 +49,7 @@ class Learned:
         self.policy = PPO.load(checkpoint, device='cpu').policy
         self.policy.set_training_mode(False)
         enc = self.policy.features_extractor
-        if enc.n_past != 4 or enc.max_human_num != 5:
+        if enc.n_past != 4 or enc.max_human_num not in (5, 10):
             raise ValueError('Unexpected checkpoint encoder')
         if arm is not None and arm_of(enc) != arm:
             raise ValueError(f'Checkpoint encoder is {arm_of(enc)}, expected {arm}')
