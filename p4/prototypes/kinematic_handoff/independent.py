@@ -55,7 +55,7 @@ def seed_all(seed):
     torch.manual_seed(seed)
 
 
-def run(config_path, output, seed, machine, pooling="mean", order="st", repr="world", start="circle", future="none", hist_mult=1, expert_cache=None, expert_state=None):
+def run(config_path, output, seed, machine, pooling="mean", order="st", repr="world", start="circle", future="none", hist_mult=1, expert_cache=None, expert_state=None, architecture=None):
     config_path, output = Path(config_path).resolve(), Path(output).resolve()
     cfg = yaml_file(config_path)
     if cfg not in (FULL, SMOKE) or seed not in SEEDS:
@@ -77,7 +77,9 @@ def run(config_path, output, seed, machine, pooling="mean", order="st", repr="wo
         raise ValueError("Choose future tokens or double history, not both")
     if (future != "none" or hist_mult != 1) and arm != "tsmax":
         raise ValueError("Future and long-history arms require tsmax")
-    use_pooling(pooling, order, repr, future=future)
+    if architecture and (hist_mult != 1 or start != "converge"):
+        raise ValueError("H8 requires four frames and converge starts")
+    use_pooling(pooling, order, repr, future=future, architecture=architecture)
     print(f"pooling: {pooling} order: {order} repr: {repr} start: {start} future: {future} hist_mult: {hist_mult}", flush=True)
     manifest = start_run(output, paths, machine=machine, seed=seed, device="cpu", command=sys.argv)
     il_cases, ppo_cases = case_bases(seed)
@@ -125,6 +127,10 @@ def run(config_path, output, seed, machine, pooling="mean", order="st", repr="wo
             print(f"restored expert state: {counts[0]} episodes, counters: {[c['train'] for c in state['counters']]}", flush=True)
         encoder = trainer.rl.model.policy.features_extractor
         print(f"encoder: {type(encoder).__module__}.{type(encoder).__name__} n_past: {encoder.n_past}", flush=True)
+        if architecture:
+            param = getattr(encoder, architecture)
+            assert torch.count_nonzero(param) == 0
+            print("zero initial parameter", architecture, param.numel(), flush=True)
         if future == "learn":
             with np.load(output / "expert_ilqr.npz") as data:
                 trainer.rl.set_expert_labels(data["expert_observations"])
@@ -182,6 +188,11 @@ def run(config_path, output, seed, machine, pooling="mean", order="st", repr="wo
         if cb.records[-1]["actual_episodes"] != cb.completed:
             cb.record(cb.completed)
         ppo_seconds = time.monotonic() - ppo_start
+        if architecture:
+            learned = getattr(model.policy.features_extractor, architecture).detach()
+            if not torch.isfinite(learned).all() or not torch.count_nonzero(learned):
+                raise RuntimeError("Invalid or unchanged architecture parameter")
+            print("learned parameter", architecture, learned.numel(), learned.norm().item(), flush=True)
 
         # Development curve on val 500..999, as r5 (last BC/DAgger) plus r7 (PPO points).
         stage_records = [dict(scheduled_episodes=-2, actual_episodes=0, checkpoint="last-bc.zip"),
@@ -192,7 +203,7 @@ def run(config_path, output, seed, machine, pooling="mean", order="st", repr="wo
             for row in evaluate_cases(model, sim, dev_cases):
                 rows.append(dict(scheduled_episodes=record["scheduled_episodes"],
                                  actual_episodes=record["actual_episodes"], **row))
-        result = dict(status="COMPLETED", seed=seed, pooling=pooling, order=order, repr=repr, start=start, il_case_base=il_cases, ppo_case_base=ppo_cases,
+        result = dict(status="COMPLETED", seed=seed, architecture=architecture, pooling=pooling, order=order, repr=repr, start=start, il_case_base=il_cases, ppo_case_base=ppo_cases,
                       best_il_origin=trainer.best_origin, selection=trainer.selection,
                       il_seconds=il_seconds, ppo_seconds=ppo_seconds, ppo_episodes=cb.completed,
                       ppo_updates=int(model._n_updates), ppo_timesteps=int(model.num_timesteps),
@@ -299,11 +310,14 @@ if __name__ == "__main__":
                         help="converge: odd IL/PPO training cases use env.ConvergeStartCrowdSim's converging start")
     parser.add_argument("--future", choices=["none", "cv", "learn"], default="none")
     parser.add_argument("--hist-mult", type=int, choices=[1, 2], default=1)
+    parser.add_argument("--architecture", choices=["bearing", "gap"])
     parser.add_argument("--expert-cache")
     parser.add_argument("--expert-state")
     parser.add_argument("--resume-from")
     parser.add_argument("--ppo-target", type=int)
     args = parser.parse_args()
+    if args.resume_from and args.architecture:
+        parser.error("H8 trains from scratch")
     if args.resume_from:
         if (args.pooling, args.order, args.repr, args.start, args.future, args.hist_mult) not in (("max", "ts", "world", "converge", "none", 1), ("mean", "st", "world", "circle", "none", 1)) or args.ppo_target is None:
             parser.error("Resume requires the original tsmaxcs or B settings and --ppo-target")
@@ -312,6 +326,6 @@ if __name__ == "__main__":
     if args.ppo_target is not None:
         parser.error("--ppo-target requires --resume-from")
     result = run(args.config, args.output, args.seed, args.machine, args.pooling, args.order, args.repr, args.start,
-                 args.future, args.hist_mult, args.expert_cache, args.expert_state)
+                 args.future, args.hist_mult, args.expert_cache, args.expert_state, args.architecture)
     print(json.dumps({k: result[k] for k in ("status", "pooling", "order", "repr", "start", "best_il_origin", "ppo_episodes",
                                              "final_checkpoint")}))

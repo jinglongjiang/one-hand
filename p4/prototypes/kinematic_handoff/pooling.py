@@ -244,12 +244,12 @@ class TimeFirstEncoder(SpatialTemporalEncoder):
 
     def forward_fixed_human(self, obs):
         obs = self._reshape_obs_fixed_human(obs)
-        return self.time_then_space(self.embedding(obs), None, obs[:, -1, 0, -self.polar_robot_state_dims :])
+        return self.time_then_space(self.embedding(obs), None, obs[:, -1, 0, -self.polar_robot_state_dims :], obs[:, -1, :, :5])
 
     def forward_varying_humans(self, obs):
         raise NotImplementedError("Use varying.encode_varying for masked observations")
 
-    def time_then_space(self, embedded, mask, robot):
+    def time_then_space(self, embedded, mask, robot, current=None):
         """embedded (b, n, h, d); mask (b, n, h) bool, None = everyone valid; robot (b, 5) last-frame polar state.
 
         A slot's frames where it is empty are no keys for later frames (each frame still attends to itself, so
@@ -262,7 +262,7 @@ class TimeFirstEncoder(SpatialTemporalEncoder):
         causal = torch.triu(torch.ones((n, n), device=embedded.device), diagonal=1).bool()
         if mask is None:
             last = self.temporal_encoder(tokens, attn_mask=causal)[:, -1, :].reshape(b, h, d).contiguous()
-            pooled = self.pool_people(self.spatial_encoder(last), None)
+            pooled = self.space_pool(last, None, current)
         else:
             valid = mask.transpose(1, 2).reshape(b * h, n)
             blocked = (causal | ~valid.unsqueeze(1)) & ~torch.eye(n, dtype=torch.bool, device=embedded.device)
@@ -272,9 +272,12 @@ class TimeFirstEncoder(SpatialTemporalEncoder):
             rows = now.any(dim=1)
             pooled = last.new_zeros((b, d))
             if rows.any():
-                spatial = self.spatial_encoder(last[rows], key_padding_mask=~now[rows])
-                pooled[rows] = self.pool_people(spatial, now[rows])
+                pooled[rows] = self.space_pool(last[rows], now[rows], None if current is None else current[rows])
         return self.output_layer(torch.cat([pooled, robot], dim=-1))
+
+    def space_pool(self, last, now, current):
+        spatial = self.spatial_encoder(last, key_padding_mask=None if now is None else ~now)
+        return self.pool_people(spatial, now)
 
     def pool_people(self, spatial, now):
         """Mean over the people valid in the last frame (now None = everyone)."""
@@ -301,6 +304,45 @@ class TimeFirstSignedMaxEncoder(TimeFirstEncoder):
     def pool_people(self, spatial, now):
         return signed_max(spatial, torch.ones(spatial.shape[:2], dtype=torch.bool, device=spatial.device)
                           if now is None else now)
+
+
+class BearingEncoder(TimeFirstMaxEncoder):
+    def __init__(self, observation_space, **kwargs):
+        super().__init__(observation_space, **kwargs)
+        self.bearing = nn.Parameter(torch.zeros(self.embedding.out_features, 3))
+
+    def space_pool(self, last, now, current):
+        spatial = self.spatial_encoder(last, key_padding_mask=None if now is None else ~now)
+        _, theta, speed, heading, _ = current.unbind(-1)
+        q = -speed * (heading - theta).cos()
+        bias = F.linear(torch.stack((q, q * theta.cos(), q * theta.sin()), -1), self.bearing)
+        return self.pool_people(spatial + bias, now)
+
+
+class GapEncoder(TimeFirstMaxEncoder):
+    def __init__(self, observation_space, **kwargs):
+        super().__init__(observation_space, **kwargs)
+        self.gap = nn.Parameter(torch.zeros(self.num_heads, 2))
+
+    def gap_bias(self, current, now):
+        # Each polar radius already includes the robot radius.
+        r, theta, speed, heading, radius = current.unbind(-1)
+        pos = torch.stack((r * theta.cos(), r * theta.sin()), -1)
+        vel = torch.stack((speed * heading.cos(), speed * heading.sin()), -1)
+        dp = pos.unsqueeze(2) - pos.unsqueeze(1)
+        dv = vel.unsqueeze(2) - vel.unsqueeze(1)
+        dist = dp.norm(dim=-1)
+        width = dist - radius.unsqueeze(2) - radius.unsqueeze(1)
+        rate = (dp * dv).sum(-1) / dist.masked_fill(dist == 0, 1.)
+        bias = F.linear(torch.stack((width, rate), -1).tanh(), self.gap).permute(0, 3, 1, 2)
+        bias = bias.masked_fill(torch.eye(r.size(1), device=r.device, dtype=torch.bool), 0.)
+        if now is not None:
+            bias = bias.masked_fill(~now[:, None, None, :], float("-inf"))
+        return bias.flatten(0, 1)
+
+    def space_pool(self, last, now, current):
+        spatial = self.spatial_encoder(last, attn_mask=self.gap_bias(current, now))
+        return self.pool_people(spatial, now)
 
 
 class EgoEncoder(SpatialTemporalEncoder):
@@ -364,6 +406,14 @@ class TimeFirstSignedMaxPolicy(EncoderPolicy):
     encoder_class = TimeFirstSignedMaxEncoder
 
 
+class BearingPolicy(EncoderPolicy):
+    encoder_class = BearingEncoder
+
+
+class GapPolicy(EncoderPolicy):
+    encoder_class = GapEncoder
+
+
 class EgoPolicy(EncoderPolicy):
     encoder_class = EgoEncoder
 
@@ -408,10 +458,14 @@ def arm_name(pooling, order="st", repr="world"):
     return pooling
 
 
-def use_pooling(name, order="st", repr="world", future="none"):
+def use_pooling(name, order="st", repr="world", future="none", architecture=None):
     """Make the native KinematicRL.setup_training build the policy class for this pooling/order/repr."""
     arm = arm_name(name, order, repr)
-    if future != "none":
+    if architecture:
+        if arm != "tsmax" or future != "none":
+            raise ValueError("H8 requires tsmax without future tokens")
+        policy = {"bearing": BearingPolicy, "gap": GapPolicy}[architecture]
+    elif future != "none":
         if arm != "tsmax" or future not in ("cv", "learn"):
             raise ValueError("Future tokens require tsmax and future=cv or learn")
         from .future import FutureCVPolicy, FutureLearnPolicy
