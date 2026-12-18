@@ -35,13 +35,14 @@ def evaluate_cases(model, sim, case_ids):
     training = policy.training
     env = None
     try:
-        env = PastObsStackingWrapper(CrowdSim(config=deepcopy(sim), render_mode="train"), n_past=4)
-        if env.observation_space.shape != (132,) or env.unwrapped.case_capacity["val"] != 1000:
+        n_past = model.policy.features_extractor.n_past
+        env = PastObsStackingWrapper(CrowdSim(config=deepcopy(sim), render_mode="train"), n_past=n_past)
+        if env.observation_space.shape != (33 * n_past,) or env.unwrapped.case_capacity["val"] != 1000:
             raise ValueError("Unexpected native observation or validation partition")
         rows = []
         for case in ids:
             obs, _ = env.reset(options={"phase": "val", "test_case": case, "rule": "circle_crossing"})
-            if obs.shape != (132,) or len(env.unwrapped.humans) != 5 or env.unwrapped.robot.visible:
+            if obs.shape != (33 * n_past,) or len(env.unwrapped.humans) != 5 or env.unwrapped.robot.visible:
                 raise RuntimeError("Native validation reset violated the evaluation contract")
             agents = [env.unwrapped.robot, *env.unwrapped.humans]
             fields = ("px", "py", "vx", "vy", "radius", "gx", "gy", "v_pref", "theta")

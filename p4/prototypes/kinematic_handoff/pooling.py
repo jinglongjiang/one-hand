@@ -408,9 +408,17 @@ def arm_name(pooling, order="st", repr="world"):
     return pooling
 
 
-def use_pooling(name, order="st", repr="world"):
+def use_pooling(name, order="st", repr="world", future="none"):
     """Make the native KinematicRL.setup_training build the policy class for this pooling/order/repr."""
-    importlib.import_module("crowd_nav.algorithms.kinematicrl.kinematicRL").KinematicRLPolicy = ARMS[arm_name(name, order, repr)]
+    arm = arm_name(name, order, repr)
+    if future != "none":
+        if arm != "tsmax" or future not in ("cv", "learn"):
+            raise ValueError("Future tokens require tsmax and future=cv or learn")
+        from .future import FutureCVPolicy, FutureLearnPolicy
+        policy = {"cv": FutureCVPolicy, "learn": FutureLearnPolicy}[future]
+    else:
+        policy = ARMS[arm]
+    importlib.import_module("crowd_nav.algorithms.kinematicrl.kinematicRL").KinematicRLPolicy = policy
 
 
 # Competitors share the existing IL/PPO entry without changing existing policy branches.

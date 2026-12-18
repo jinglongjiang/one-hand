@@ -83,6 +83,8 @@ def encode_varying(encoder, raw_obs, max_humans):
     mask = mask_values.bool()
     robots = obs[..., :8]
     humans = obs[..., 8:-max_humans].reshape(b, n, max_humans, 5)
+    if hasattr(encoder, "encode_observations"):
+        return encoder.encode_observations(robots, humans, mask)
     robot_polar, human_polar = original_polar(encoder, robots, humans)
     joint = torch.cat((human_polar, robot_polar.unsqueeze(-2).expand(-1, -1, max_humans, -1)), dim=-1)
     embedded = encoder.embedding(joint.reshape(b * n, max_humans, -1))

@@ -76,7 +76,7 @@ class CircleTrainer(Trainer):
     """Use the native IL routine with isolated circle-only data and selection."""
 
     def __init__(self, sim, train, policy, robot, output, selection_cases, il_cases=10000, ppo_cases=20000,
-                 start="circle"):
+                 start="circle", rl_class=KinematicRL):
         self.output, self.sim, self.selection_cases = output, sim, selection_cases
         self.selection = []
         self.best_reward = float("-inf")
@@ -87,8 +87,9 @@ class CircleTrainer(Trainer):
         self.dagger_learning_rate = train["il"]["dagger_learning_rate"]
         self.il_batch_size = train["il"]["il_batch_size"]
         self.use_kl = train["il"]["use_kl"]
-        self.train_env = make_train_env(sim, seed=ppo_cases, n_envs=train["n_envs"], start=start)
-        self.imitation_env = EpisodeCounts(make_train_env(sim, seed=il_cases, n_envs=train["n_envs"], start=start))
+        n_past = policy["KinematicRLPolicy"]["n_past"]
+        self.train_env = make_train_env(sim, seed=ppo_cases, n_envs=train["n_envs"], start=start, n_past=n_past)
+        self.imitation_env = EpisodeCounts(make_train_env(sim, seed=il_cases, n_envs=train["n_envs"], start=start, n_past=n_past))
         self.started = time.monotonic()
         model_config = DifferentialDriveConfig(order=sim["Robot"]["order"])
         cost = DifferentialDriveNavCostConfig(
@@ -101,7 +102,7 @@ class CircleTrainer(Trainer):
         policy_config = dict(policy["KinematicRLPolicy"], handle_pad_obs=False,
                              robot_state_dims=raw.robot_state_dims, human_state_dims=raw.human_state_dims,
                              max_human_num=5)
-        self.rl = KinematicRL()
+        self.rl = rl_class()
         self.rl.setup_training(env=self.train_env, policy_config=policy_config,
                                n_episodes=train["rl"]["rl_episodes"], device=torch.device("cpu"),
                                learning_rate=train["rl"]["rl_learning_rate"],
