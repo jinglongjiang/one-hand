@@ -94,6 +94,9 @@ def run(config_path, output, seed, machine, pooling="mean", order="st", repr="wo
         ppo_start = time.monotonic()
         seed_all(seed)
         env = make_train_env(sim, seed=ppo_cases, n_envs=6, start=start)
+        if pooling == "pss":
+            from .opponents import add_pss_shaping
+            env = add_pss_shaping(env, int(float(rl_episodes) * trainer.rl.time_limit / trainer.rl.time_step))
         raw = env.envs[0].unwrapped
         policy_config = dict(policy["KinematicRLPolicy"], handle_pad_obs=False,
                              robot_state_dims=raw.robot_state_dims, human_state_dims=raw.human_state_dims,

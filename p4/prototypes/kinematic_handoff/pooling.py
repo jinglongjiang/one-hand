@@ -411,3 +411,9 @@ def arm_name(pooling, order="st", repr="world"):
 def use_pooling(name, order="st", repr="world"):
     """Make the native KinematicRL.setup_training build the policy class for this pooling/order/repr."""
     importlib.import_module("crowd_nav.algorithms.kinematicrl.kinematicRL").KinematicRLPolicy = ARMS[arm_name(name, order, repr)]
+
+
+# Competitors share the existing IL/PPO entry without changing existing policy branches.
+from .opponents import SARLPolicy, DSRNNPolicy, PSSPolicy
+POLICIES.update(sarl=SARLPolicy, dsrnn=DSRNNPolicy, pss=PSSPolicy)
+ARMS.update(sarl=SARLPolicy, dsrnn=DSRNNPolicy, pss=PSSPolicy)
