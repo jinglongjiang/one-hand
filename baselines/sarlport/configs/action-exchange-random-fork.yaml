@@ -1,0 +1,40 @@
+name: action-exchange-random-fork
+kind: formal
+seeds: [42, 47, 48]
+threads: 1
+query_env: true
+training:
+  human_num: 5
+  scene: circle_crossing
+  circle_radius: 4
+  robot_visible: false
+  il_episodes: 3000
+  il_epochs: 50
+  train_episodes: 10000
+  train_batches: 100
+  batch_size: 100
+  validation_episodes: 100
+  evaluation_interval: 1000
+  checkpoint_interval: 1000
+evaluation:
+  episodes: 500
+  case_start: 0
+  robot_visible: false
+  scenes:
+    - {name: circle_r4_h5, rule: circle_crossing, humans: 5, circle_radius: 4, square_width: 10}
+    - {name: square_w10_h10, rule: square_crossing, humans: 10, circle_radius: 4, square_width: 10}
+    - {name: circle_r4_h10, rule: circle_crossing, humans: 10, circle_radius: 4, square_width: 10}
+    - {name: square_w10_h20, rule: square_crossing, humans: 20, circle_radius: 4, square_width: 10}
+    - {name: circle_r6_h12, rule: circle_crossing, humans: 12, circle_radius: 6, square_width: 10}
+    - {name: square_w14_h20, rule: square_crossing, humans: 20, circle_radius: 4, square_width: 14}
+
+method:
+  name: action_exchange
+  arm: random_fork
+  window: 3
+  stride: 3
+  slots_per_window: 6
+  terminal_mask: true
+  tail_action: stop
+  target: one_step_max
+  replay_seed_offset: 1000003

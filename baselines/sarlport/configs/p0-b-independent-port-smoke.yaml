@@ -1,0 +1,9 @@
+kind: p0-b-independent-port-smoke
+expert_episodes: 3000
+il_epochs: 50
+il_rl_episodes: 600
+selection_cases: 100
+target: 300
+hard_limit: 300
+interval: 100
+case_end: 600

@@ -1,0 +1,12 @@
+kind: p0-b-independent-smoke
+expert_episodes: 6
+il_epochs: 10
+il_rl_episodes: 12
+selection_cases: 2
+target: 30
+hard_limit: 36
+interval: 10
+case_end: 502
+n_steps: 16
+batch_size: 8
+n_epochs: 1

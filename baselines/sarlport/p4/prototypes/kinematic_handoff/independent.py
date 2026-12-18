@@ -1,0 +1,175 @@
+"""P0-B: one fully independent KinematicRL seed, W4 r5 IL recipe followed by the W4 r7 PPO recipe.
+
+Unlike the W4 s47/s48 arms, the seed changes the network/optimizer RNG and also the
+training case streams, so the iLQR demonstrations, DAgger and PPO episodes differ.
+"""
+
+import argparse
+import json
+import random
+import sys
+import time
+import traceback
+from pathlib import Path
+
+import numpy as np
+import torch
+from stable_baselines3 import PPO
+
+from .diagnostic import CircleTrainer, KinematicRL, NATIVE, ROOT
+from .diagnostic_long import LoggedPPO, LongCheckpoints
+from .env import make_train_env
+from . import expert_cache
+from .pooling import ARMS, POLICIES, arm_name, arm_of, use_pooling
+from .provenance import finish_run, sha256, start_run
+from .run import append_registry, yaml_file
+from .validation import evaluate_cases
+
+from crowd_nav.config.robot_ilqr_config import setup_robot_ilqr_config
+
+FULL = dict(kind="p0-b-independent", expert_episodes=3000, il_epochs=50, il_rl_episodes=600,
+            selection_cases=100, target=3000, hard_limit=3000, interval=200, case_end=1000)
+SMOKE = dict(kind="p0-b-independent-smoke", expert_episodes=6, il_epochs=10, il_rl_episodes=12,
+             selection_cases=2, target=30, hard_limit=36, interval=10, case_end=502,
+             n_steps=16, batch_size=8, n_epochs=1)
+PORT_SMOKE = dict(FULL, kind="p0-b-independent-port-smoke", target=300, hard_limit=300, interval=100, case_end=600)
+# s42 (r5/r7) used case bases 10000 (IL) and 20000 (PPO), i.e. seed 0 here. Six ranks span
+# 5e5 cases, so bases 1e6 apart never overlap; all are train cases (NumPy seed >= 2000).
+CASE_STRIDE = 1_000_000
+SEEDS = range(100, 200)
+
+
+def case_bases(seed):
+    return 10000 + seed * CASE_STRIDE, 20000 + seed * CASE_STRIDE
+
+
+def seed_all(seed):
+    random.seed(seed)
+    np.random.seed(seed)
+    torch.manual_seed(seed)
+
+
+def run(config_path, output, seed, machine, pooling="mean", order="st", repr="world", start="circle"):
+    config_path, output = Path(config_path).resolve(), Path(output).resolve()
+    cfg = yaml_file(config_path)
+    if cfg not in (FULL, SMOKE, PORT_SMOKE) or seed not in SEEDS or (cfg == PORT_SMOKE and pooling != "sarl_gmax"):
+        raise ValueError("Unfrozen P0-B contract or seed outside 100..199")
+    smoke = cfg == SMOKE
+    paths = [config_path] + [NATIVE / "configs" / name for name in
+                             ("sim_benchmark.yaml", "train_benchmark.yaml", "policy.yaml", "robot_ilqr_benchmark.yaml")]
+    if torch.cuda.is_available():
+        raise RuntimeError("Use CPU only")
+    arm = arm_name(pooling, order, repr)
+    use_pooling(pooling, order, repr)  # before any policy is built, so IL, PPO and every saved zip carry this class
+    print(f"pooling: {pooling} order: {order} repr: {repr} start: {start} ({ARMS[arm].__name__})", flush=True)
+    manifest = start_run(output, paths, machine=machine, seed=seed, device="cpu", command=sys.argv)
+    il_cases, ppo_cases = case_bases(seed)
+    dev_cases = range(500, cfg["case_end"])
+    trainer = env = None
+    try:
+        sim, train, policy = (yaml_file(path) for path in paths[1:4])
+        if sim["Sim"]["val_size"] != 100 or sim["Robot"]["common"]["visible"]:
+            raise ValueError("Unexpected native selection pool or robot visibility")
+        rl_episodes = train["rl"]["rl_episodes"]
+        # IL stage: identical to diagnostic.run (r5) up to imitation_learning.
+        train["n_envs"] = 6
+        train["il"]["il_episodes"] = cfg["expert_episodes"]
+        train["il"]["il_epochs"] = cfg["il_epochs"]
+        train["rl"]["rl_episodes"] = cfg["il_rl_episodes"]
+        seed_all(seed)
+        robot = setup_robot_ilqr_config(str(paths[4]))
+        trainer = CircleTrainer(sim, train, policy, robot, output, range(cfg["selection_cases"]),
+                                il_cases=il_cases, ppo_cases=ppo_cases, start=start)
+        il_path = output / "imitation_PPO"
+        cache = expert_cache.key(machine, seed, start, cfg["expert_episodes"], train["n_envs"], paths[1:])
+        expert_status = expert_cache.imitation_learning(
+            trainer, output.parent.parent / "expert-cache" / cache, output / "expert_ilqr.npz", il_path,
+            cfg["expert_episodes"], cfg["il_epochs"])
+        print(f"expert cache {cache}: {expert_status}", flush=True)
+        if len(trainer.selection) != 9:
+            raise RuntimeError("Expected all five BC and four DAgger selection points")
+        il_seconds = time.monotonic() - trainer.started
+        print(f"IL done: best {trainer.best_origin} in {il_seconds:.0f}s", flush=True)
+
+        # PPO stage: identical to diagnostic_long.run (r7) with this seed and case base.
+        ppo_start = time.monotonic()
+        seed_all(seed)
+        env = make_train_env(sim, seed=ppo_cases, n_envs=6, start=start)
+        raw = env.envs[0].unwrapped
+        policy_config = dict(policy["KinematicRLPolicy"], handle_pad_obs=False,
+                             robot_state_dims=raw.robot_state_dims, human_state_dims=raw.human_state_dims,
+                             max_human_num=5)
+        rl = KinematicRL()
+        rl.setup_training(env=env, policy_config=policy_config, n_episodes=rl_episodes,
+                          device=torch.device("cpu"), learning_rate=train["rl"]["rl_learning_rate"],
+                          batch_size=train["rl"]["rl_batch_size"], verbose=1)
+        model = rl.model
+        if smoke:
+            model = PPO(model.policy_class, env, policy_kwargs=model.policy_kwargs, n_steps=cfg["n_steps"],
+                        batch_size=cfg["batch_size"], n_epochs=cfg["n_epochs"], ent_coef=0.01,
+                        learning_rate=model.learning_rate, device="cpu")
+        model.set_parameters(str(il_path) + ".zip")
+        if {arm_of(trainer.rl.model.policy.features_extractor), arm_of(model.policy.features_extractor)} != {arm}:
+            raise RuntimeError("Pooling/order/repr of the built policies differs from --pooling/--order/--repr")
+        model.__class__ = LoggedPPO
+        model.metric_path = str(output / "ppo-updates.jsonl")
+        cb = LongCheckpoints(output, cfg["target"], cfg["hard_limit"], cfg["interval"])
+        cb.model = model
+        cb.initial = [p.detach().cpu().clone() for p in model.policy.parameters()]
+        cb.record(0)
+        budget = int(float(rl_episodes) * rl.time_limit / rl.time_step)
+        model.learn(total_timesteps=budget, callback=cb, log_interval=1, progress_bar=False)
+        if not Path(model.metric_path).is_file():
+            raise RuntimeError("No PPO updates")
+        if not smoke and cb.completed < cfg["hard_limit"] - 5:
+            raise RuntimeError("Stopped before the final vector-step safety margin")
+        if cb.records[-1]["actual_episodes"] != cb.completed:
+            cb.record(cb.completed)
+        ppo_seconds = time.monotonic() - ppo_start
+
+        # Development curve on val 500..999, as r5 (last BC/DAgger) plus r7 (PPO points).
+        stage_records = [dict(scheduled_episodes=-2, actual_episodes=0, checkpoint="last-bc.zip"),
+                         dict(scheduled_episodes=-1, actual_episodes=0, checkpoint="last-dagger.zip")]
+        rows = []
+        for record in stage_records + cb.records:
+            model.set_parameters(str(output / record["checkpoint"]))
+            for row in evaluate_cases(model, sim, dev_cases):
+                rows.append(dict(scheduled_episodes=record["scheduled_episodes"],
+                                 actual_episodes=record["actual_episodes"], **row))
+        result = dict(status="COMPLETED", seed=seed, pooling=pooling, order=order, repr=repr, start=start, il_case_base=il_cases, ppo_case_base=ppo_cases,
+                      best_il_origin=trainer.best_origin, selection=trainer.selection,
+                      il_seconds=il_seconds, ppo_seconds=ppo_seconds, ppo_episodes=cb.completed,
+                      ppo_updates=int(model._n_updates), ppo_timesteps=int(model.num_timesteps),
+                      budget_timesteps=budget, final_checkpoint=cb.records[-1]["checkpoint"], contract=cfg,
+                      il_model_sha256=sha256(il_path.with_suffix(".zip")),
+                      expert_cache=dict(key=cache, status=expert_status),
+                      demonstration_sha256=sha256(output / "expert_ilqr.npz"),
+                      updates_sha256=sha256(output / "ppo-updates.jsonl"))
+        return finish_run(output, manifest, result, rows, stage_records + cb.records, dev_cases, 0)
+    except BaseException:
+        if manifest["status"] == "RUNNING":
+            finish_run(output, manifest, {"status": "FAILED", "error": traceback.format_exc()}, [], [], dev_cases, 1)
+        raise
+    finally:
+        for item in (env, trainer and trainer.train_env, trainer and trainer.imitation_env):
+            if item is not None:
+                item.close()
+        append_registry(manifest, output)
+
+
+if __name__ == "__main__":
+    parser = argparse.ArgumentParser()
+    parser.add_argument("--config", required=True)
+    parser.add_argument("--output", required=True)
+    parser.add_argument("--seed", type=int, required=True)
+    parser.add_argument("--machine", required=True)
+    parser.add_argument("--pooling", choices=sorted(POLICIES), default="mean")
+    parser.add_argument("--order", choices=["st", "ts"], default="st", help="ts: temporal block per person first")
+    parser.add_argument("--repr", choices=["world", "ego"], default="world",
+                        help="ego: tokens in the robot frame, human velocity relative to the robot")
+    parser.add_argument("--start", choices=["circle", "converge"], default="circle",
+                        help="converge: odd IL/PPO training cases use env.ConvergeStartCrowdSim's converging start")
+    args = parser.parse_args()
+    result = run(args.config, args.output, args.seed, args.machine, args.pooling, args.order, args.repr, args.start)
+    print(json.dumps({k: result[k] for k in ("status", "pooling", "order", "repr", "start", "best_il_origin", "ppo_episodes",
+                                             "final_checkpoint")}))

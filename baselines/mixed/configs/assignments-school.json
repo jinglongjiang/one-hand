@@ -1,0 +1,32 @@
+{
+  "config": "configs/sarl.yaml",
+  "assignments": [
+    {
+      "seed": 42,
+      "lane": "school0",
+      "machine": "school",
+      "device": "cpu",
+      "repo": "/home/poult/Jasper的文档/paper4/code",
+      "env": "/home/poult/Jasper的文档/paper4/jasper_p4",
+      "run_root": "/home/poult/Jasper的文档/paper4/paper4-q1-runs/baseline-20261212-v1"
+    },
+    {
+      "seed": 47,
+      "lane": "school1",
+      "machine": "school",
+      "device": "cpu",
+      "repo": "/home/poult/Jasper的文档/paper4/code",
+      "env": "/home/poult/Jasper的文档/paper4/jasper_p4",
+      "run_root": "/home/poult/Jasper的文档/paper4/paper4-q1-runs/baseline-20261212-v1"
+    },
+    {
+      "seed": 48,
+      "lane": "school2",
+      "machine": "school",
+      "device": "cpu",
+      "repo": "/home/poult/Jasper的文档/paper4/code",
+      "env": "/home/poult/Jasper的文档/paper4/jasper_p4",
+      "run_root": "/home/poult/Jasper的文档/paper4/paper4-q1-runs/baseline-20261212-v1"
+    }
+  ]
+}

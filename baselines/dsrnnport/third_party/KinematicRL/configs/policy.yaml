@@ -1,0 +1,20 @@
+iLQR:
+  horizon: 40
+  # maximum number of iterations
+  max_iters: 200
+  # bound and initial value for regularization parameter
+  init_mu: 1.0
+  mu_min: 1.0e-6
+  mu_max: 1.0e+6
+  init_delta: 2.0
+  # convergence threshold
+  threshold: 1.0e-4
+
+KinematicRLPolicy:
+  embed_dim: 128
+  num_heads: 2
+  features_dim: 128
+  dropout: 0.2
+  last_layer_dim_pi: 32
+  last_layer_dim_vf: 32
+  n_past: 4

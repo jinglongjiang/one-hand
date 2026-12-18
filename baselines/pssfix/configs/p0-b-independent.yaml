@@ -1,0 +1,9 @@
+kind: p0-b-independent
+expert_episodes: 3000
+il_epochs: 50
+il_rl_episodes: 600
+selection_cases: 100
+target: 3000
+hard_limit: 3000
+interval: 200
+case_end: 1000

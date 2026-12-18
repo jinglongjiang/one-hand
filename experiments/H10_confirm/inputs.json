@@ -1,0 +1,157 @@
+{
+  "tsmaxcs-s101": {
+    "src": "/home/abc/temp/paper4-transformer/p0/H7/sat6000/src",
+    "ck": "/home/abc/temp/paper4-transformer/p0/E-local/runs/full-tsmaxcs-s101/policy-2995.zip",
+    "sha": "3b6315b4aa8e464551034e8d44826cecba85de0011be6557906992ee9ff03297"
+  },
+  "tsmaxcs-s102": {
+    "src": "/home/abc/temp/paper4-transformer/p0/H7/sat6000/src",
+    "ck": "/home/abc/temp/paper4-transformer/p0/E-local/runs/full-tsmaxcs-s102/policy-2995.zip",
+    "sha": "78d4f8a4b63aad706b73c958a39a2c63c8d7af7feada22180c35231881f7cf6b"
+  },
+  "tsmaxcs-s103": {
+    "src": "/home/abc/temp/paper4-transformer/p0/H7/sat6000/src",
+    "ck": "/home/abc/temp/paper4-transformer/p0/E-local/runs/full-tsmaxcs-s103/policy-2995.zip",
+    "sha": "cd08997ee6e84ff1593819c563aed8ffef4cffc892d823b332bec83cd342cd92"
+  },
+  "tsmaxcs-s104": {
+    "src": "/home/abc/temp/paper4-transformer/p0/H7/sat6000/src",
+    "ck": "/home/abc/temp/paper4-transformer/p0/E-local/runs/full-tsmaxcs-s104/policy-2995.zip",
+    "sha": "6e1291ed5fc24a4a6a7ed8b0cbc3d34ea4544bf0e993aebf30707d36a76d1e5e"
+  },
+  "tsmaxcs-s105": {
+    "src": "/home/abc/temp/paper4-transformer/p0/H7/sat6000/src",
+    "ck": "/home/abc/temp/paper4-transformer/p0/E-local/runs/full-tsmaxcs-s105/policy-2995.zip",
+    "sha": "a0894a206dcc45687a3a6c6b7e1e862d293b0c9766edb695520400a294558323"
+  },
+  "B-s101": {
+    "src": "/home/abc/temp/paper4-transformer/p0/B/results-full/src-6e74db1",
+    "ck": "/home/abc/temp/paper4-transformer/p0/B/results-full/runs/full-s101/policy-2995.zip",
+    "sha": "5e0fffcf55c5c803eebd0d5671fdb58494b84af5c6b59f5214e11341f2b73295"
+  },
+  "B-s102": {
+    "src": "/home/abc/temp/paper4-transformer/p0/B/results-full/src-6e74db1",
+    "ck": "/home/abc/temp/paper4-transformer/p0/B/results-full/runs/full-s102/policy-2995.zip",
+    "sha": "af605c8ff948bab3946920f13f8bfcb35f23fa5355e3700f250ee00af7964462"
+  },
+  "B-s103": {
+    "src": "/home/abc/temp/paper4-transformer/p0/B/results-full/src-6e74db1",
+    "ck": "/home/abc/temp/paper4-transformer/p0/B/results-full/runs/full-s103/policy-2995.zip",
+    "sha": "d687c4fe41aecad9b03a9018775637ba720ef360f3f58651eefd1d661c4fae44"
+  },
+  "B-s104": {
+    "src": "/home/abc/temp/paper4-transformer/p0/B/results-full/src-6e74db1",
+    "ck": "/home/abc/temp/paper4-transformer/p0/B/results-full/runs/full-s104/policy-2995.zip",
+    "sha": "cdc530f094b124f34176131d13d83fbf615757a7bf62ca8539712eb4a1fb87d5"
+  },
+  "B-s105": {
+    "src": "/home/abc/temp/paper4-transformer/p0/B/results-full/src-6e74db1",
+    "ck": "/home/abc/temp/paper4-transformer/p0/B/results-full/runs/full-s105/policy-2995.zip",
+    "sha": "92cc49d8cf7148527ae49e136b2a7ee840ef7f8af9b85b3e59981b8c83508bf0"
+  },
+  "mixed-s101": {
+    "src": "/home/abc/temp/paper4-transformer/p0/H6/opponents-mixed-src",
+    "ck": "/home/abc/temp/paper4-transformer/p0/H7/responsive/checkpoints/mixed-s101.zip",
+    "sha": "fadb6027bf63ffe6c6320aa1346be1c6965cef37561fe66969d5be60853a7c3b"
+  },
+  "mixed-s102": {
+    "src": "/home/abc/temp/paper4-transformer/p0/H6/opponents-mixed-src",
+    "ck": "/home/abc/temp/paper4-transformer/p0/H7/responsive/checkpoints/mixed-s102.zip",
+    "sha": "04a4236342ea12439e37adf4e9b1c316eeb3e3942d0780c7e2acdcd84d1364bc"
+  },
+  "mixed-s103": {
+    "src": "/home/abc/temp/paper4-transformer/p0/H6/opponents-mixed-src",
+    "ck": "/home/abc/temp/paper4-transformer/p0/H7/responsive/checkpoints/mixed-s103.zip",
+    "sha": "eee5a6e1d1d8037eebfe264b881e1d55f84f101c0ddf098a8951813e631ce33a"
+  },
+  "mixed-s104": {
+    "src": "/home/abc/temp/paper4-transformer/p0/H6/opponents-mixed-src",
+    "ck": "/home/abc/temp/paper4-transformer/p0/H7/responsive/checkpoints/mixed-s104.zip",
+    "sha": "12d6a421f2aa46a8fb58da47753ddec7f92b494f03e1193f1145d898cb231afc"
+  },
+  "mixed-s105": {
+    "src": "/home/abc/temp/paper4-transformer/p0/H6/opponents-mixed-src",
+    "ck": "/home/abc/temp/paper4-transformer/p0/H7/responsive/checkpoints/mixed-s105.zip",
+    "sha": "eb5f6574a86da9b1ee8d7dec5b9fcc378079b8cd37eb1d36423415db0a263642"
+  },
+  "sarl-s101": {
+    "src": "/home/abc/temp/paper4-transformer/p0/H6/opponents3-src",
+    "ck": "/home/abc/temp/paper4-transformer/p0/H6/opponents3-runs/sarl-s101/policy-2995.zip",
+    "sha": "fe997f6580a0559228ddf301bb91012a1a272603c00cdc9f129f0b5f48c50940"
+  },
+  "sarl-s102": {
+    "src": "/home/abc/temp/paper4-transformer/p0/H6/opponents3-src",
+    "ck": "/home/abc/temp/paper4-transformer/p0/H6/opponents3-runs/sarl-s102/policy-2995.zip",
+    "sha": "13aaedd0a108b6be9a26eb3f4a386000168816b81a7bb90c4734bb619266b860"
+  },
+  "sarl-s103": {
+    "src": "/home/abc/temp/paper4-transformer/p0/H6/opponents3-src",
+    "ck": "/home/abc/temp/paper4-transformer/p0/H6/opponents3-runs/sarl-s103/policy-2995.zip",
+    "sha": "b9cba0b2223f316c8aa597e8e845e1f9dca62560778d9a2f19b66492497744a9"
+  },
+  "sarl-s104": {
+    "src": "/home/abc/temp/paper4-transformer/p0/H6/opponents3-src",
+    "ck": "/home/abc/temp/paper4-transformer/p0/H6/opponents3-runs/sarl-s104/policy-2995.zip",
+    "sha": "d159045ea84373dbc8e1d98b6dae878609217b1bdb933829d56b4bbd4d17a5b7"
+  },
+  "sarl-s105": {
+    "src": "/home/abc/temp/paper4-transformer/p0/H6/opponents3-src",
+    "ck": "/home/abc/temp/paper4-transformer/p0/H6/opponents3-runs/sarl-s105/policy-2995.zip",
+    "sha": "e5ba62a91d4840a81fe6ea49946af272628f77525452605f3810f92f5c0e00d4"
+  },
+  "dsrnn-s101": {
+    "src": "/home/abc/temp/paper4-transformer/p0/H6/opponents3-src",
+    "ck": "/home/abc/temp/paper4-transformer/p0/H6/opponents3-runs/dsrnn-s101/policy-2995.zip",
+    "sha": "9e5178abadd1125d486c1095c70e6b31629579519d28c0daa1626ae0506b4316"
+  },
+  "dsrnn-s102": {
+    "src": "/home/abc/temp/paper4-transformer/p0/H6/opponents3-src",
+    "ck": "/home/abc/temp/paper4-transformer/p0/H6/opponents3-runs/dsrnn-s102/policy-2996.zip",
+    "sha": "f754956028230c8e6e0e2e75fcb486dd4228e753acbb9ddcd778d7f90581ede0"
+  },
+  "dsrnn-s103": {
+    "src": "/home/abc/temp/paper4-transformer/p0/H6/opponents3-src",
+    "ck": "/home/abc/temp/paper4-transformer/p0/H6/opponents3-runs/dsrnn-s103/policy-2995.zip",
+    "sha": "913f2f9296e9363d0c5b3e419d01900cf35466102d8e758dbd3a224f91a811b2"
+  },
+  "dsrnn-s104": {
+    "src": "/home/abc/temp/paper4-transformer/p0/H6/opponents3-src",
+    "ck": "/home/abc/temp/paper4-transformer/p0/H6/opponents3-runs/dsrnn-s104/policy-2995.zip",
+    "sha": "2ff80ec3a0e45864a6bcb30b703cd93f53f9e0e914b587bf0b7cb573d5a35f0a"
+  },
+  "dsrnn-s105": {
+    "src": "/home/abc/temp/paper4-transformer/p0/H6/opponents3-src",
+    "ck": "/home/abc/temp/paper4-transformer/p0/H6/opponents3-runs/dsrnn-s105/policy-2995.zip",
+    "sha": "c04d0c38503c834e353b4196430c5d3efadbf2aa5725ddbd2f321b5d3d00216f"
+  },
+  "pss-s101": {
+    "src": "/home/abc/temp/paper4-transformer/p0/H6/opponents3-pssfix-src",
+    "ck": "/home/abc/temp/paper4-transformer/p0/H6/opponents3-runs-pssfix/pss-s101/policy-2995.zip",
+    "sha": "84f71cbdc05430a5f54cbe42f55a0c73073df59d1b28666adb4719c42423d18a"
+  },
+  "pss-s102": {
+    "src": "/home/abc/temp/paper4-transformer/p0/H6/opponents3-pssfix-src",
+    "ck": "/home/abc/temp/paper4-transformer/p0/H6/opponents3-runs-pssfix/pss-s102/policy-2995.zip",
+    "sha": "81f7a78735121159bb42a913b04dedabfac380272884681119231bde644b2c30"
+  },
+  "pss-s103": {
+    "src": "/home/abc/temp/paper4-transformer/p0/H6/opponents3-pssfix-src",
+    "ck": "/home/abc/temp/paper4-transformer/p0/H6/opponents3-runs-pssfix/pss-s103/policy-2995.zip",
+    "sha": "f7828025c93dd35cca5e8542e0951287f67a65f7c04e9118a681a557215ddea9"
+  },
+  "pss-s104": {
+    "src": "/home/abc/temp/paper4-transformer/p0/H6/opponents3-pssfix-src",
+    "ck": "/home/abc/temp/paper4-transformer/p0/H6/opponents3-runs-pssfix/pss-s104/policy-2996.zip",
+    "sha": "715140350fd31d0977b9faecf28a972db7ca842d67163f6171b15b8162b53109"
+  },
+  "pss-s105": {
+    "src": "/home/abc/temp/paper4-transformer/p0/H6/opponents3-pssfix-src",
+    "ck": "/home/abc/temp/paper4-transformer/p0/H6/opponents3-runs-pssfix/pss-s105/policy-2995.zip",
+    "sha": "6fc40225b515722d0f082a976c02e7fd38a7ac67252a498ec9a721e7a8cc80d9"
+  },
+  "orca-s101": {
+    "src": "/home/abc/temp/paper4-transformer/p0/H7/sat6000/src",
+    "ck": null,
+    "sha": null
+  }
+}

@@ -1,0 +1,11 @@
+# Robot dynamics bounds and iLQR cost weights for real-world deployment training.
+# Use with configs/sim_realworld.yaml.
+
+control_upper_bound: [[0.5, 1.0], [0.3, 0.9]]
+control_lower_bound: [[-0.5, -1.0], [-0.3, -0.9]]
+ilqr:
+  first_order_goal_weights: [15.0, 15.0, 15.0]
+  second_order_goal_weights: [11.321, 11.321, 19.227, 4.578, 1.656]
+  first_order_control_weights: [3.0, 1.0]
+  second_order_control_weights: [8.885, 0.152]
+  human_weight: 7.263
